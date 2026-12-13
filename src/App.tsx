@@ -1,0 +1,1544 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowUpRight,
+  BarChart3,
+  Bell,
+  Home,
+  Lock,
+  Menu,
+  PiggyBank,
+  Plus,
+  Settings,
+  Target,
+  Users,
+  Wallet,
+  X,
+} from 'lucide-react';
+import type {
+  Account,
+  AccountTransfer,
+  AppSection,
+  CustomerConfig,
+  DebtRecord,
+  ExpenseRecord,
+  IncomeRecord,
+  LedgerData,
+  NotificationSettings,
+  OverviewPeriod,
+  ReceivableRecord,
+  RepaymentRecord,
+  SavingsGoal,
+  SavingsTransaction,
+  SyncOperation,
+  SyncStatusState,
+  UserProfile,
+} from './types/finance';
+import {
+  calculateDashboardSummary,
+  computeNextDueDate,
+  computeReminders,
+  evaluateThreeMonthPlan,
+  generateFinancialAdvice,
+  resolveDebtStatus,
+  resolveExpenseStatus,
+  roundMoney,
+} from './lib/finance';
+import { todayIsoDate } from './lib/malagasy';
+import {
+  checkPinRateLimit,
+  decodeCustomerLinkPayload,
+  generateSalt,
+  generateUuid,
+  hashPin,
+  nextRateLimitState,
+  verifyPinHash,
+} from './lib/security';
+import { createEmptyLedger } from './lib/seed';
+import {
+  enqueueSyncOperations,
+  getActiveCustomerId,
+  getCustomerConfig,
+  listCustomerConfigs,
+  loadCustomerLedger,
+  loadSyncQueue,
+  saveCustomerConfig,
+  saveCustomerLedger,
+  saveSyncQueue,
+  setActiveCustomerId,
+} from './lib/storage';
+import {
+  buildSyncOp,
+  markConfirmedOperations,
+  markFailedOperations,
+  mergeLedgers,
+} from './lib/syncEngine';
+import {
+  authenticateGasSession,
+  initGasDatabase,
+  pingGasBackend,
+  pullGasLedger,
+  pushSyncBatchToGas,
+} from './lib/gasClient';
+import { useOnlineStatus } from './hooks/usePWA';
+import { DashboardView } from './components/DashboardView';
+import { IncomeAccountsView } from './components/IncomeAccountsView';
+import { ReceivablesView } from './components/ReceivablesView';
+import { ExpensesDebtsView } from './components/ExpensesDebtsView';
+import { SavingsView } from './components/SavingsView';
+import { ThreeMonthPlanView } from './components/ThreeMonthPlanView';
+import { ReportsView } from './components/ReportsView';
+import { SettingsView } from './components/SettingsView';
+import { PinGate } from './components/PinGate';
+import {
+  OfflineIndicator,
+  PWAInstallButton,
+  PWAUpdateBanner,
+  SyncStatusBadge,
+} from './components/PWAControls';
+
+const NAV_ITEMS: { id: AppSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'dashboard', label: 'Fandraisana', icon: Home },
+  { id: 'income', label: 'Vola ananana', icon: Wallet },
+  { id: 'receivables', label: 'Vola horaisina', icon: Users },
+  { id: 'expenses', label: 'Vola haloavana', icon: ArrowUpRight },
+  { id: 'savings', label: 'Tahiry', icon: PiggyBank },
+  { id: 'plan', label: 'Tanjona 3 volana', icon: Target },
+  { id: 'reports', label: 'Tatitra', icon: BarChart3 },
+  { id: 'settings', label: 'Fandrindrana', icon: Settings },
+];
+
+export default function App() {
+  const isOnline = useOnlineStatus();
+  const [booting, setBooting] = useState(true);
+  const [section, setSection] = useState<AppSection>('dashboard');
+  const [period, setPeriod] = useState<OverviewPeriod>('monthly');
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  const [allConfigs, setAllConfigs] = useState<CustomerConfig[]>([]);
+  const [activeConfig, setActiveConfig] = useState<CustomerConfig | null>(null);
+  const [ledger, setLedger] = useState<LedgerData | null>(null);
+  const [pendingOps, setPendingOps] = useState<SyncOperation[]>([]);
+  const [unlocked, setUnlocked] = useState(false);
+  const [sessionToken, setSessionToken] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [showNotifPanel, setShowNotifPanel] = useState(false);
+
+  const ledgerRef = useRef<LedgerData | null>(null);
+  const pendingOpsRef = useRef<SyncOperation[]>([]);
+  const syncInFlightRef = useRef(false);
+  const unlockedPinHashRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    ledgerRef.current = ledger;
+  }, [ledger]);
+
+  useEffect(() => {
+    pendingOpsRef.current = pendingOps;
+  }, [pendingOps]);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 3600);
+  }, []);
+
+  const bootstrap = useCallback(async () => {
+    setBooting(true);
+    const params = new URLSearchParams(window.location.search);
+    const linkParam = params.get('c');
+    const autostart = params.get('autostart') === '1';
+
+    let targetCustomerId = await getActiveCustomerId();
+    if (linkParam) {
+      const payload = decodeCustomerLinkPayload(linkParam);
+      if (payload) {
+        const existing = await getCustomerConfig(payload.cid);
+        const nowIso = new Date().toISOString();
+        const merged: CustomerConfig = existing
+          ? {
+              ...existing,
+              customerName: payload.name,
+              mode: payload.mode,
+              webAppUrl: payload.url || existing.webAppUrl,
+              updatedAt: nowIso,
+            }
+          : {
+              customerId: payload.cid,
+              customerName: payload.name,
+              mode: payload.mode,
+              webAppUrl: payload.url || '',
+              backendVersion: '1.0.0',
+              pinEnabled: false,
+              failedAttempts: 0,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            };
+        await saveCustomerConfig(merged);
+        await setActiveCustomerId(merged.customerId);
+        targetCustomerId = merged.customerId;
+      }
+    }
+
+    const configs = await listCustomerConfigs();
+    let active = configs.find((c) => c.customerId === targetCustomerId) ?? configs[0];
+    await setActiveCustomerId(active.customerId);
+
+    let loadedLedger = await loadCustomerLedger(active.customerId);
+    if (!loadedLedger) {
+      loadedLedger = createEmptyLedger(active.customerName);
+      await saveCustomerLedger(active.customerId, loadedLedger);
+    }
+
+    const ops = await loadSyncQueue(active.customerId);
+
+    setAllConfigs(configs);
+    setActiveConfig(active);
+    setLedger(loadedLedger);
+    setPendingOps(ops);
+    setUnlocked(autostart || !active.pinEnabled);
+    setBooting(false);
+  }, []);
+
+  useEffect(() => {
+    bootstrap();
+  }, [bootstrap]);
+
+  const summary = useMemo(() => {
+    if (!ledger) return null;
+    return calculateDashboardSummary(ledger, period);
+  }, [ledger, period]);
+
+  const reminders = useMemo(() => {
+    if (!ledger) return [];
+    return computeReminders(ledger);
+  }, [ledger]);
+
+  const advice = useMemo(() => {
+    if (!ledger || !summary) return [];
+    return generateFinancialAdvice(ledger, summary);
+  }, [ledger, summary]);
+
+  const unreadRemindersCount = useMemo(
+    () => reminders.filter((r) => !r.read).length,
+    [reminders]
+  );
+
+  const syncStatus: SyncStatusState = useMemo(() => {
+    if (!isOnline) return 'offline';
+    if (isSyncing) return 'syncing';
+    if (activeConfig?.mode === 'gas') {
+      if (pendingOps.length > 0 && syncError) return 'error';
+      if (pendingOps.length > 0) return 'pending';
+      return 'synced';
+    }
+    return 'online_local';
+  }, [isOnline, isSyncing, activeConfig?.mode, pendingOps.length, syncError]);
+
+  // Persist mutation immediately to IndexedDB & enqueue all affected sync ops
+  const commitLedgerMutation = useCallback(
+    async (
+      updater: (prev: LedgerData) => LedgerData,
+      opsOrBuilder?: SyncOperation[] | ((next: LedgerData) => SyncOperation[])
+    ) => {
+      if (!activeConfig || !ledgerRef.current) return;
+      const nowIso = new Date().toISOString();
+      const next: LedgerData = {
+        ...updater(ledgerRef.current),
+        lastUpdatedAt: nowIso,
+      };
+      ledgerRef.current = next;
+      setLedger(next);
+      await saveCustomerLedger(activeConfig.customerId, next);
+
+      const ops =
+        typeof opsOrBuilder === 'function' ? opsOrBuilder(next) : opsOrBuilder ?? [];
+      if (ops.length > 0) {
+        const nextQueue = await enqueueSyncOperations(activeConfig.customerId, ops);
+        pendingOpsRef.current = nextQueue;
+        setPendingOps(nextQueue);
+        setSyncError(null);
+      }
+    },
+    [activeConfig]
+  );
+
+  // Conflict-safe automatic & manual sync when online + authenticated with GAS
+  const syncPendingNow = useCallback(async (): Promise<{ ok: boolean; msg: string }> => {
+    const currentLedger = ledgerRef.current;
+    const opsToSync = pendingOpsRef.current;
+    if (!activeConfig || !currentLedger) {
+      return { ok: false, msg: 'Tsy mbola vonona ny kaonty.' };
+    }
+    if (activeConfig.mode !== 'gas' || !activeConfig.webAppUrl) {
+      return { ok: true, msg: 'Miasa amin’ny tahiry eto an-toerana ity kaonty ity.' };
+    }
+    if (!isOnline) {
+      return {
+        ok: false,
+        msg: 'Tsy misy aterineto — Voatahiry eto an-toerana aloha ny fanovana.',
+      };
+    }
+    let activeToken = sessionToken;
+    if (!activeToken && unlockedPinHashRef.current) {
+      const authRes = await authenticateGasSession(
+        activeConfig,
+        unlockedPinHashRef.current
+      );
+      if (authRes.ok && authRes.data?.sessionToken) {
+        activeToken = authRes.data.sessionToken;
+        setSessionToken(activeToken);
+      }
+    }
+    if (!activeToken) {
+      const errMsg =
+        'Mila manokatra fidirana amin’ny teny miafina vao afaka mifandray amin’ny Google Sheets.';
+      setSyncError(errMsg);
+      return { ok: false, msg: errMsg };
+    }
+    if (syncInFlightRef.current) {
+      return { ok: true, msg: 'Efa eo am-pampifanarahana...' };
+    }
+
+    syncInFlightRef.current = true;
+    setIsSyncing(true);
+    setSyncError(null);
+
+    try {
+      const res = await pushSyncBatchToGas(
+        activeConfig,
+        activeToken,
+        opsToSync,
+        currentLedger
+      );
+
+      if (!res.ok) {
+        const errMsg =
+          res.messageMg || 'Tsy nahomby ny fampifanarahana amin’ny Google Sheets.';
+        if (res.errorCode === 'SESSION_EXPIRED' || res.errorCode === 'UNAUTHORIZED') {
+          setSessionToken(null);
+        }
+        // NEVER delete local transactions or pending ops on server error
+        const failedQueue = markFailedOperations(pendingOpsRef.current, errMsg);
+        await saveSyncQueue(activeConfig.customerId, failedQueue);
+        pendingOpsRef.current = failedQueue;
+        setPendingOps(failedQueue);
+        setSyncError(errMsg);
+        return { ok: false, msg: errMsg };
+      }
+
+      const confirmedIds = [
+        ...(res.data?.appliedOpIds ?? []),
+        ...(res.data?.skippedOpIds ?? []),
+      ];
+      // Only remove ops explicitly confirmed by the server
+      const remaining = markConfirmedOperations(pendingOpsRef.current, confirmedIds);
+      await saveSyncQueue(activeConfig.customerId, remaining);
+      pendingOpsRef.current = remaining;
+      setPendingOps(remaining);
+
+      if (res.data?.mergedLedger && ledgerRef.current) {
+        const reconciled = mergeLedgers(
+          res.data.mergedLedger,
+          ledgerRef.current,
+          remaining
+        );
+        ledgerRef.current = reconciled;
+        setLedger(reconciled);
+        await saveCustomerLedger(activeConfig.customerId, reconciled);
+      }
+
+      const nowIso = new Date().toISOString();
+      const updatedCfg: CustomerConfig = {
+        ...activeConfig,
+        lastSyncedAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await saveCustomerConfig(updatedCfg);
+      setActiveConfig(updatedCfg);
+      setSyncError(null);
+
+      return {
+        ok: true,
+        msg: 'Tafiditra sy nifandrindra tsara tamin’ny Google Sheets ny angona rehetra.',
+      };
+    } finally {
+      syncInFlightRef.current = false;
+      setIsSyncing(false);
+    }
+  }, [activeConfig, isOnline, sessionToken]);
+
+  useEffect(() => {
+    if (
+      isOnline &&
+      unlocked &&
+      activeConfig?.mode === 'gas' &&
+      (sessionToken || unlockedPinHashRef.current) &&
+      pendingOps.length > 0 &&
+      !syncInFlightRef.current
+    ) {
+      const maxAttempts = pendingOps.reduce((m, op) => Math.max(m, op.attempts), 0);
+      const delayMs =
+        maxAttempts === 0 ? 150 : Math.min(60000, 5000 * Math.pow(2, maxAttempts - 1));
+      const timer = setTimeout(() => {
+        syncPendingNow();
+      }, delayMs);
+      return () => clearTimeout(timer);
+    }
+  }, [isOnline, unlocked, activeConfig, sessionToken, pendingOps, syncPendingNow]);
+
+  // PIN unlock handler
+  const handleUnlock = async (
+    pin: string
+  ): Promise<{ ok: boolean; errorMg?: string }> => {
+    if (!activeConfig) return { ok: false, errorMg: 'Tsy hita ny kaonty.' };
+    const rl = checkPinRateLimit(activeConfig.failedAttempts, activeConfig.lockedUntil);
+    if (!rl.allowed) {
+      return {
+        ok: false,
+        errorMg: `Voahidy vetivety (${rl.lockedSecondsRemaining} segondra sisa).`,
+      };
+    }
+
+    if (activeConfig.pinHash && activeConfig.pinSalt) {
+      const valid = await verifyPinHash(pin, activeConfig.pinSalt, activeConfig.pinHash);
+      if (!valid) {
+        const nextRl = nextRateLimitState(
+          activeConfig.failedAttempts,
+          activeConfig.lockedUntil
+        );
+        const updatedCfg = { ...activeConfig, ...nextRl };
+        await saveCustomerConfig(updatedCfg);
+        setActiveConfig(updatedCfg);
+        return { ok: false, errorMg: 'Diso ny teny miafina nampidirinao.' };
+      }
+
+      const resetCfg: CustomerConfig = {
+        ...activeConfig,
+        failedAttempts: 0,
+        lockedUntil: undefined,
+      };
+      await saveCustomerConfig(resetCfg);
+      setActiveConfig(resetCfg);
+
+      const computedHash = await hashPin(pin, resetCfg.pinSalt!);
+      unlockedPinHashRef.current = computedHash;
+
+      if (resetCfg.mode === 'gas' && resetCfg.webAppUrl && isOnline) {
+        const authRes = await authenticateGasSession(resetCfg, computedHash);
+        if (authRes.ok && authRes.data?.sessionToken) {
+          setSessionToken(authRes.data.sessionToken);
+        }
+      }
+      setUnlocked(true);
+      return { ok: true };
+    }
+
+    setUnlocked(true);
+    return { ok: true };
+  };
+
+  // Account & Income Handlers
+  const handleSaveAccount = (acc: Account) => {
+    commitLedgerMutation(
+      (prev) => {
+        const exists = prev.accounts.some((a) => a.id === acc.id);
+        return {
+          ...prev,
+          accounts: exists
+            ? prev.accounts.map((a) => (a.id === acc.id ? acc : a))
+            : [...prev.accounts, acc],
+        };
+      },
+      [buildSyncOp('accounts', 'upsert', acc.id, acc)]
+    );
+    showToast('Voatahiry ny kaonty.');
+  };
+
+  const handleDeleteAccount = (id: string) => {
+    const nowIso = new Date().toISOString();
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        accounts: prev.accounts.filter((a) => a.id !== id),
+        tombstones: { ...(prev.tombstones ?? {}), [`accounts:${id}`]: nowIso },
+      }),
+      [buildSyncOp('accounts', 'delete', id)]
+    );
+    showToast('Voafafa ny kaonty.');
+  };
+
+  const handleSaveIncome = (inc: IncomeRecord) => {
+    commitLedgerMutation(
+      (prev) => {
+        const exists = prev.incomes.some((i) => i.id === inc.id);
+        return {
+          ...prev,
+          incomes: exists
+            ? prev.incomes.map((i) => (i.id === inc.id ? inc : i))
+            : [inc, ...prev.incomes],
+        };
+      },
+      [buildSyncOp('incomes', 'upsert', inc.id, inc)]
+    );
+    showToast('Voatahiry ny vola miditra.');
+  };
+
+  const handleDeleteIncome = (id: string) => {
+    const nowIso = new Date().toISOString();
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        incomes: prev.incomes.filter((i) => i.id !== id),
+        tombstones: { ...(prev.tombstones ?? {}), [`incomes:${id}`]: nowIso },
+      }),
+      [buildSyncOp('incomes', 'delete', id)]
+    );
+    showToast('Voafafa ny vola miditra.');
+  };
+
+  const handleSaveTransfer = (tr: AccountTransfer) => {
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        transfers: [tr, ...prev.transfers],
+      }),
+      [buildSyncOp('transfers', 'upsert', tr.id, tr)]
+    );
+    showToast('Vita ny famindrana anaty kaonty.');
+  };
+
+  // Receivables Handlers
+  const handleSaveReceivable = (rec: ReceivableRecord) => {
+    commitLedgerMutation(
+      (prev) => {
+        const exists = prev.receivables.some((r) => r.id === rec.id);
+        return {
+          ...prev,
+          receivables: exists
+            ? prev.receivables.map((r) => (r.id === rec.id ? rec : r))
+            : [rec, ...prev.receivables],
+        };
+      },
+      [buildSyncOp('receivables', 'upsert', rec.id, rec)]
+    );
+    showToast('Voatahiry ny vola horaisina.');
+  };
+
+  const handleDeleteReceivable = (id: string) => {
+    const nowIso = new Date().toISOString();
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        receivables: prev.receivables.filter((r) => r.id !== id),
+        tombstones: { ...(prev.tombstones ?? {}), [`receivables:${id}`]: nowIso },
+      }),
+      [buildSyncOp('receivables', 'delete', id)]
+    );
+    showToast('Voafafa ny firaketana.');
+  };
+
+  const handleRecordReceivableRepayment = (
+    receivableId: string,
+    amount: number,
+    date: string,
+    accountId: string,
+    creditAsIncome: boolean,
+    notes?: string
+  ) => {
+    const repId = generateUuid();
+    const linkedIncomeId = creditAsIncome ? generateUuid() : null;
+    const nowIso = new Date().toISOString();
+    const repayment: RepaymentRecord = {
+      id: repId,
+      targetType: 'receivable',
+      targetId: receivableId,
+      amount,
+      date,
+      accountId,
+      notes,
+      createdAt: nowIso,
+    };
+
+    commitLedgerMutation(
+      (prev) => {
+        const target = prev.receivables.find((r) => r.id === receivableId);
+        if (!target) return prev;
+        const nextRepaid = Math.min(
+          target.originalAmount,
+          roundMoney(target.repaidAmount + amount)
+        );
+        const updatedRec: ReceivableRecord = {
+          ...target,
+          repaidAmount: nextRepaid,
+          status: resolveDebtStatus(target.originalAmount, nextRepaid, target.expectedDate),
+          updatedAt: nowIso,
+        };
+        const nextIncomes = linkedIncomeId
+          ? [
+              {
+                id: linkedIncomeId,
+                title: `Famerenana avy amin’i ${target.debtorName}`,
+                source: 'from_person' as const,
+                amount,
+                status: 'received' as const,
+                date,
+                accountId,
+                notes: notes || target.reason,
+                linkedRepaymentId: repId,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              },
+              ...prev.incomes,
+            ]
+          : prev.incomes;
+        return {
+          ...prev,
+          receivables: prev.receivables.map((r) =>
+            r.id === receivableId ? updatedRec : r
+          ),
+          repayments: [repayment, ...prev.repayments],
+          incomes: nextIncomes,
+        };
+      },
+      (next) => {
+        const ops: SyncOperation[] = [
+          buildSyncOp('repayments', 'upsert', repId, repayment),
+        ];
+        const updatedRec = next.receivables.find((r) => r.id === receivableId);
+        if (updatedRec) {
+          ops.push(buildSyncOp('receivables', 'upsert', updatedRec.id, updatedRec));
+        }
+        if (linkedIncomeId) {
+          const linkedInc = next.incomes.find((i) => i.id === linkedIncomeId);
+          if (linkedInc) {
+            ops.push(buildSyncOp('incomes', 'upsert', linkedInc.id, linkedInc));
+          }
+        }
+        return ops;
+      }
+    );
+    showToast('Voarakitra ny famerenana vola.');
+  };
+
+  // Expenses & Debts Handlers
+  const handleSaveExpense = (exp: ExpenseRecord) => {
+    commitLedgerMutation(
+      (prev) => {
+        const exists = prev.expenses.some((e) => e.id === exp.id);
+        return {
+          ...prev,
+          expenses: exists
+            ? prev.expenses.map((e) => (e.id === exp.id ? exp : e))
+            : [exp, ...prev.expenses],
+        };
+      },
+      [buildSyncOp('expenses', 'upsert', exp.id, exp)]
+    );
+    showToast('Voatahiry ny fandaniana.');
+  };
+
+  const handlePayExpense = (
+    exp: ExpenseRecord,
+    payAmount: number,
+    payDate: string,
+    accountId: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const nextRecurringId = generateUuid();
+    let createdRecurringId: string | null = null;
+
+    commitLedgerMutation(
+      (prev) => {
+        const nextPaid = roundMoney(exp.actualPaidAmount + payAmount);
+        const nextStatus = resolveExpenseStatus(exp.plannedAmount, nextPaid, exp.dueDate);
+        const updatedExp: ExpenseRecord = {
+          ...exp,
+          actualPaidAmount: nextPaid,
+          paymentDate: payDate,
+          accountId,
+          status: nextStatus,
+          updatedAt: nowIso,
+        };
+
+        let nextExpenses = prev.expenses.map((e) => (e.id === exp.id ? updatedExp : e));
+
+        // If recurring expense just completed, schedule the next planned occurrence automatically
+        if (nextStatus === 'paid' && exp.frequency !== 'once') {
+          const nextDue = computeNextDueDate(exp);
+          if (nextDue) {
+            createdRecurringId = nextRecurringId;
+            nextExpenses = [
+              {
+                ...exp,
+                id: nextRecurringId,
+                actualPaidAmount: 0,
+                paymentDate: undefined,
+                dueDate: nextDue,
+                status: 'planned',
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              },
+              ...nextExpenses,
+            ];
+          }
+        }
+        return { ...prev, expenses: nextExpenses };
+      },
+      (next) => {
+        const ops: SyncOperation[] = [];
+        const updatedExp = next.expenses.find((e) => e.id === exp.id);
+        if (updatedExp) {
+          ops.push(buildSyncOp('expenses', 'upsert', updatedExp.id, updatedExp));
+        }
+        if (createdRecurringId) {
+          const recExp = next.expenses.find((e) => e.id === createdRecurringId);
+          if (recExp) {
+            ops.push(buildSyncOp('expenses', 'upsert', recExp.id, recExp));
+          }
+        }
+        return ops;
+      }
+    );
+    showToast('Voarakitra ny fandoavana.');
+  };
+
+  const handleDeleteExpense = (id: string) => {
+    const nowIso = new Date().toISOString();
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        expenses: prev.expenses.filter((e) => e.id !== id),
+        tombstones: { ...(prev.tombstones ?? {}), [`expenses:${id}`]: nowIso },
+      }),
+      [buildSyncOp('expenses', 'delete', id)]
+    );
+    showToast('Voafafa ny fandaniana.');
+  };
+
+  const handleSaveDebt = (debt: DebtRecord) => {
+    commitLedgerMutation(
+      (prev) => {
+        const exists = prev.debts.some((d) => d.id === debt.id);
+        return {
+          ...prev,
+          debts: exists
+            ? prev.debts.map((d) => (d.id === debt.id ? debt : d))
+            : [debt, ...prev.debts],
+        };
+      },
+      [buildSyncOp('debts', 'upsert', debt.id, debt)]
+    );
+    showToast('Voatahiry ny trosa.');
+  };
+
+  const handleDeleteDebt = (id: string) => {
+    const nowIso = new Date().toISOString();
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        debts: prev.debts.filter((d) => d.id !== id),
+        tombstones: { ...(prev.tombstones ?? {}), [`debts:${id}`]: nowIso },
+      }),
+      [buildSyncOp('debts', 'delete', id)]
+    );
+    showToast('Voafafa ny trosa.');
+  };
+
+  const handleRecordDebtRepayment = (
+    debtId: string,
+    amount: number,
+    date: string,
+    accountId: string,
+    recordAsExpense: boolean,
+    notes?: string
+  ) => {
+    const repId = generateUuid();
+    const linkedExpId = recordAsExpense ? generateUuid() : null;
+    const nowIso = new Date().toISOString();
+    const repayment: RepaymentRecord = {
+      id: repId,
+      targetType: 'debt',
+      targetId: debtId,
+      amount,
+      date,
+      accountId,
+      notes,
+      createdAt: nowIso,
+    };
+
+    commitLedgerMutation(
+      (prev) => {
+        const target = prev.debts.find((d) => d.id === debtId);
+        if (!target) return prev;
+        const nextPaid = Math.min(
+          target.originalAmount,
+          roundMoney(target.paidAmount + amount)
+        );
+        const updatedDebt: DebtRecord = {
+          ...target,
+          paidAmount: nextPaid,
+          status: resolveDebtStatus(target.originalAmount, nextPaid, target.dueDate),
+          updatedAt: nowIso,
+        };
+        const nextExpenses = linkedExpId
+          ? [
+              {
+                id: linkedExpId,
+                name: `Famerenana trosa amin’i ${target.creditorName}`,
+                category: 'debts_obligations' as const,
+                subcategory: 'Famerenana trosa',
+                plannedAmount: amount,
+                actualPaidAmount: amount,
+                dueDate: date,
+                paymentDate: date,
+                priority: 'urgent' as const,
+                obligation: 'mandatory' as const,
+                frequency: 'once' as const,
+                status: 'paid' as const,
+                accountId,
+                notes: notes || target.reason,
+                linkedRepaymentId: repId,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              },
+              ...prev.expenses,
+            ]
+          : prev.expenses;
+
+        return {
+          ...prev,
+          debts: prev.debts.map((d) => (d.id === debtId ? updatedDebt : d)),
+          repayments: [repayment, ...prev.repayments],
+          expenses: nextExpenses,
+        };
+      },
+      (next) => {
+        const ops: SyncOperation[] = [
+          buildSyncOp('repayments', 'upsert', repId, repayment),
+        ];
+        const updatedDebt = next.debts.find((d) => d.id === debtId);
+        if (updatedDebt) {
+          ops.push(buildSyncOp('debts', 'upsert', updatedDebt.id, updatedDebt));
+        }
+        if (linkedExpId) {
+          const linkedExp = next.expenses.find((e) => e.id === linkedExpId);
+          if (linkedExp) {
+            ops.push(buildSyncOp('expenses', 'upsert', linkedExp.id, linkedExp));
+          }
+        }
+        return ops;
+      }
+    );
+    showToast('Voarakitra ny famerenana trosa.');
+  };
+
+  // Savings Handlers
+  const handleSaveGoal = (goal: SavingsGoal) => {
+    commitLedgerMutation(
+      (prev) => {
+        const exists = prev.savingsGoals.some((g) => g.id === goal.id);
+        return {
+          ...prev,
+          savingsGoals: exists
+            ? prev.savingsGoals.map((g) => (g.id === goal.id ? goal : g))
+            : [goal, ...prev.savingsGoals],
+        };
+      },
+      [buildSyncOp('savingsGoals', 'upsert', goal.id, goal)]
+    );
+    showToast('Voatahiry ny tanjona tahiry.');
+  };
+
+  const handleDeleteGoal = (id: string) => {
+    const nowIso = new Date().toISOString();
+    const removedTxIds =
+      ledgerRef.current?.savingsTransactions
+        .filter((t) => t.goalId === id)
+        .map((t) => t.id) ?? [];
+    commitLedgerMutation(
+      (prev) => {
+        const nextTombstones: Record<string, string> = {
+          ...(prev.tombstones ?? {}),
+          [`savingsGoals:${id}`]: nowIso,
+        };
+        for (const txId of removedTxIds) {
+          nextTombstones[`savingsTransactions:${txId}`] = nowIso;
+        }
+        return {
+          ...prev,
+          savingsGoals: prev.savingsGoals.filter((g) => g.id !== id),
+          savingsTransactions: prev.savingsTransactions.filter((t) => t.goalId !== id),
+          tombstones: nextTombstones,
+        };
+      },
+      [
+        buildSyncOp('savingsGoals', 'delete', id),
+        ...removedTxIds.map((txId) => buildSyncOp('savingsTransactions', 'delete', txId)),
+      ]
+    );
+    showToast('Voafafa ny tanjona tahiry.');
+  };
+
+  const handleAddSavingsTx = (tx: SavingsTransaction) => {
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        savingsTransactions: [tx, ...prev.savingsTransactions],
+      }),
+      [buildSyncOp('savingsTransactions', 'upsert', tx.id, tx)]
+    );
+    showToast(
+      tx.type === 'deposit'
+        ? 'Voatahiry ny vola nangonina.'
+        : 'Voarakitra ny fakana tahiry.'
+    );
+  };
+
+  // Plan Handlers
+  const handleTogglePlanItem = (itemId: string) => {
+    commitLedgerMutation(
+      (prev) => {
+        const exists = prev.plan.completedChecklistIds.includes(itemId);
+        return {
+          ...prev,
+          plan: {
+            ...prev.plan,
+            completedChecklistIds: exists
+              ? prev.plan.completedChecklistIds.filter((i) => i !== itemId)
+              : [...prev.plan.completedChecklistIds, itemId],
+          },
+        };
+      },
+      (next) => [buildSyncOp('plan', 'upsert', 'plan', next.plan)]
+    );
+  };
+
+  const handleCaptureBaseline = () => {
+    if (!summary || !ledger) return;
+    const evalRes = evaluateThreeMonthPlan(ledger, summary);
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        plan: {
+          ...prev.plan,
+          startDate: todayIsoDate(),
+          baselineAvailable: summary.availableMoney,
+          baselineMonthlyExpense: summary.totalExpensesPaid,
+          baselineSavingsRate: evalRes.currentSavingsRate,
+          baselineNonEssentialShare: evalRes.currentNonEssentialShare,
+        },
+      }),
+      (next) => [buildSyncOp('plan', 'upsert', 'plan', next.plan)]
+    );
+    showToast('Voatahiry ny fototra fanombohana.');
+  };
+
+  // Settings & Customer Management
+  const handleUpdateProfile = (profile: UserProfile) => {
+    commitLedgerMutation(
+      (prev) => ({ ...prev, profile }),
+      [buildSyncOp('profile', 'upsert', 'profile', profile)]
+    );
+  };
+
+  const handleUpdateNotifSettings = (notificationsSettings: NotificationSettings) => {
+    commitLedgerMutation(
+      (prev) => ({ ...prev, notificationsSettings }),
+      [
+        buildSyncOp(
+          'notificationsSettings',
+          'upsert',
+          'notificationsSettings',
+          notificationsSettings
+        ),
+      ]
+    );
+  };
+
+  const handleSaveCustomerConfig = async (cfg: CustomerConfig) => {
+    await saveCustomerConfig(cfg);
+    setActiveConfig(cfg);
+    setAllConfigs(await listCustomerConfigs());
+  };
+
+  const handleSwitchCustomer = async (customerId: string) => {
+    await setActiveCustomerId(customerId);
+    const cfg = await getCustomerConfig(customerId);
+    if (!cfg) return;
+    let led = await loadCustomerLedger(customerId);
+    if (!led) {
+      led = createEmptyLedger(cfg.customerName);
+      await saveCustomerLedger(customerId, led);
+    }
+    const ops = await loadSyncQueue(customerId);
+    setActiveConfig(cfg);
+    setLedger(led);
+    ledgerRef.current = led;
+    setPendingOps(ops);
+    pendingOpsRef.current = ops;
+    unlockedPinHashRef.current = null;
+    setSessionToken(null);
+    setSyncError(null);
+    setSection('dashboard');
+    setUnlocked(!cfg.pinEnabled);
+    showToast(`Nifindra tamin’ny kaonty ${cfg.customerName}.`);
+  };
+
+  const handleCreateCustomer = async (
+    customerId: string,
+    customerName: string,
+    mode: 'local' | 'gas',
+    webAppUrl: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    const newCfg: CustomerConfig = {
+      customerId,
+      customerName,
+      mode,
+      webAppUrl,
+      backendVersion: '1.0.0',
+      pinEnabled: false,
+      failedAttempts: 0,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    await saveCustomerConfig(newCfg);
+    const freshLedger = createEmptyLedger(customerName);
+    await saveCustomerLedger(customerId, freshLedger);
+    await setActiveCustomerId(customerId);
+    setAllConfigs(await listCustomerConfigs());
+    setActiveConfig(newCfg);
+    ledgerRef.current = freshLedger;
+    setLedger(freshLedger);
+    pendingOpsRef.current = [];
+    setPendingOps([]);
+    unlockedPinHashRef.current = null;
+    setSessionToken(null);
+    setSyncError(null);
+    setSection('dashboard');
+    setUnlocked(true);
+  };
+
+  const handleSetPin = async (pin: string | null) => {
+    if (!activeConfig) return;
+    if (!pin) {
+      const updated: CustomerConfig = {
+        ...activeConfig,
+        pinEnabled: false,
+        pinHash: undefined,
+        pinSalt: undefined,
+        failedAttempts: 0,
+        lockedUntil: undefined,
+        updatedAt: new Date().toISOString(),
+      };
+      await handleSaveCustomerConfig(updated);
+      return;
+    }
+    const salt = generateSalt();
+    const hash = await hashPin(pin, salt);
+    const updated: CustomerConfig = {
+      ...activeConfig,
+      pinEnabled: true,
+      pinHash: hash,
+      pinSalt: salt,
+      failedAttempts: 0,
+      lockedUntil: undefined,
+      updatedAt: new Date().toISOString(),
+    };
+    await handleSaveCustomerConfig(updated);
+  };
+
+  const handleTestGasPing = async () => {
+    if (!activeConfig) return { ok: false, msg: 'Tsy hita ny kaonty.' };
+    const res = await pingGasBackend(activeConfig);
+    return {
+      ok: res.ok,
+      msg: res.ok
+        ? `Nifandray tsara tamin’ny Google Apps Script (dika ${res.data?.backendVersion ?? '1.0.0'}).`
+        : res.messageMg || 'Tsy nahomby ny fifandraisana.',
+    };
+  };
+
+  const handleInitGasDb = async (pinForInit: string) => {
+    if (!activeConfig) return { ok: false, msg: 'Tsy hita ny kaonty.' };
+    const salt = activeConfig.pinSalt || generateSalt();
+    const hash = activeConfig.pinHash || (await hashPin(pinForInit, salt));
+    const res = await initGasDatabase(activeConfig, hash, salt);
+    if (!res.ok) {
+      return { ok: false, msg: res.messageMg || 'Tsy tontosa ny fanomanana Google Sheets.' };
+    }
+    const updated: CustomerConfig = {
+      ...activeConfig,
+      pinEnabled: true,
+      pinHash: hash,
+      pinSalt: salt,
+      updatedAt: new Date().toISOString(),
+    };
+    await handleSaveCustomerConfig(updated);
+    unlockedPinHashRef.current = hash;
+    const authRes = await authenticateGasSession(updated, hash);
+    if (authRes.ok && authRes.data?.sessionToken) {
+      setSessionToken(authRes.data.sessionToken);
+    }
+    return {
+      ok: true,
+      msg: 'Voaforona ny takelaka 12 tao amin’ny Google Sheets ary voaaro amin’ny teny miafina.',
+    };
+  };
+
+  const handlePullFromGas = async () => {
+    if (!isOnline) {
+      return {
+        ok: false,
+        msg: 'Tsy misy aterineto — Mampiasa ny angona eto an-toerana ny fampiharana.',
+      };
+    }
+    if (!activeConfig || !sessionToken) {
+      return {
+        ok: false,
+        msg: 'Mila hidiana sy sokafana amin’ny teny miafina aloha hahazoana alalana.',
+      };
+    }
+    const res = await pullGasLedger(activeConfig, sessionToken);
+    if (!res.ok) {
+      return { ok: false, msg: res.messageMg || 'Tsy nahomby ny fisintonana angona.' };
+    }
+    if (res.data?.ledger) {
+      const reconciled = ledgerRef.current
+        ? mergeLedgers(res.data.ledger, ledgerRef.current, pendingOpsRef.current)
+        : res.data.ledger;
+      await saveCustomerLedger(activeConfig.customerId, reconciled);
+      ledgerRef.current = reconciled;
+      setLedger(reconciled);
+      return { ok: true, msg: 'Voasintona sy nampifandraisina ny angona avy any amin’ny Google Sheets.' };
+    }
+    return { ok: true, msg: 'Tsy mbola misy angona voatahiry any amin’ny Google Sheets.' };
+  };
+
+  const handleResetEmptyData = () => {
+    if (!activeConfig) return;
+    const clean = createEmptyLedger(activeConfig.customerName);
+    ledgerRef.current = clean;
+    saveCustomerLedger(activeConfig.customerId, clean);
+    saveSyncQueue(activeConfig.customerId, []);
+    pendingOpsRef.current = [];
+    setPendingOps([]);
+    setSyncError(null);
+    setLedger(clean);
+    showToast('Nodiovina ny kaonty.');
+  };
+
+  const handleImportBackupJson = (jsonText: string) => {
+    if (!activeConfig) return { ok: false, msg: 'Tsy hita ny kaonty.' };
+    try {
+      const parsed = JSON.parse(jsonText) as { ledger?: LedgerData };
+      if (!parsed.ledger || !Array.isArray(parsed.ledger.accounts)) {
+        return { ok: false, msg: 'Tsy ara-dalàna ity rakitra tahiry ity.' };
+      }
+      ledgerRef.current = parsed.ledger;
+      saveCustomerLedger(activeConfig.customerId, parsed.ledger);
+      setLedger(parsed.ledger);
+      return { ok: true, msg: 'Voaverina soa aman-tsara ny tahiry avy amin’ny rakitra.' };
+    } catch {
+      return { ok: false, msg: 'Tsy afaka namaky ny rakitra tahiry.' };
+    }
+  };
+
+  const handleMarkNotificationsRead = () => {
+    if (!ledger) return;
+    const allIds = reminders.map((r) => r.id);
+    commitLedgerMutation((prev) => ({
+      ...prev,
+      readNotificationIds: Array.from(new Set([...prev.readNotificationIds, ...allIds])),
+    }));
+  };
+
+  if (booting || !activeConfig || !ledger || !summary) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+        <div className="text-center space-y-2">
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-teal-700 border-t-transparent" />
+          <p className="text-sm font-medium text-slate-700">
+            Manomana ny TantanaVola...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!unlocked && activeConfig.pinEnabled) {
+    return <PinGate config={activeConfig} onUnlock={handleUnlock} />;
+  }
+
+  const currentNavLabel =
+    NAV_ITEMS.find((n) => n.id === section)?.label ?? 'Fandraisana';
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white lg:fixed lg:inset-y-0">
+        <div className="flex h-16 items-center justify-between border-b border-slate-100 px-6">
+          <a
+            href="#fandraisana"
+            onClick={(e) => {
+              e.preventDefault();
+              setSection('dashboard');
+            }}
+            className="text-xl font-bold tracking-tight text-teal-800 whitespace-nowrap shrink-0"
+          >
+            TantanaVola
+          </a>
+        </div>
+
+        <nav className="flex-1 space-y-1 p-4" aria-label="Fitetezana fototra">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={`flex w-full min-h-[42px] items-center gap-3 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                  active
+                    ? 'bg-teal-50 text-teal-900 font-semibold'
+                    : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? 'text-teal-700' : 'text-slate-400'
+                  }`}
+                />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="border-t border-slate-100 p-4 space-y-2 text-xs text-slate-500">
+          <p className="font-semibold text-slate-800 truncate">{activeConfig.customerName}</p>
+          <p className="truncate">
+            {activeConfig.mode === 'gas'
+              ? 'Google Sheets manokana'
+              : 'Tahiry eto an-toerana'}
+          </p>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
+        {/* Top Bar (3-zone contract: Breadcrumb/Title — Nav/Status — 1 Primary Action) */}
+        <header className="no-print sticky top-0 z-30 flex h-14 lg:h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md lg:px-8">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-base lg:text-lg font-bold tracking-tight text-slate-900 truncate">
+              {currentNavLabel}
+            </h1>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <SyncStatusBadge
+              status={syncStatus}
+              pendingCount={pendingOps.length}
+              mode={activeConfig.mode}
+              onRetrySync={syncPendingNow}
+            />
+            <PWAInstallButton />
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNotifPanel((v) => !v);
+                  handleMarkNotificationsRead();
+                }}
+                aria-label={`Fampahatsiahivana (${unreadRemindersCount} tsy mbola novakiana)`}
+                className="relative flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadRemindersCount > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-red-700 px-1 font-mono text-[10px] font-bold text-white">
+                    {unreadRemindersCount}
+                  </span>
+                )}
+              </button>
+
+              {showNotifPanel && (
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-xl border border-slate-200 bg-white p-4 shadow-xl z-50">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+                    <span className="text-xs font-semibold text-slate-900">
+                      Fampahatsiahivana ({reminders.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowNotifPanel(false)}
+                      aria-label="Hanakatona ny fampahatsiahivana"
+                      className="text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                  {reminders.length === 0 ? (
+                    <p className="py-4 text-xs text-slate-500">
+                      Tsy misy fampahatsiahivana amin’izao fotoana izao.
+                    </p>
+                  ) : (
+                    <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto text-xs">
+                      {reminders.map((r) => (
+                        <li key={r.id} className="border-b border-slate-100 pb-2 last:border-0">
+                          <p className="font-semibold text-slate-900">{r.title}</p>
+                          <p className="text-slate-600">{r.message}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {activeConfig.pinEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  unlockedPinHashRef.current = null;
+                  setSessionToken(null);
+                  setUnlocked(false);
+                }}
+                aria-label="Hidio ny kaonty"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              >
+                <Lock className="h-4 w-4" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setSection('income')}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span className="hidden sm:inline">Hampiditra vola</span>
+              <span className="sm:hidden">Vola</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main View */}
+        <main className="flex-1 px-4 py-6 pb-24 lg:px-8 lg:py-8 lg:pb-12 max-w-7xl w-full mx-auto">
+          {section === 'dashboard' && (
+            <DashboardView
+              ledger={ledger}
+              summary={summary}
+              period={period}
+              onChangePeriod={setPeriod}
+              reminders={reminders}
+              advice={advice}
+              onNavigate={setSection}
+              onQuickAddIncome={() => setSection('income')}
+              onQuickAddExpense={() => setSection('expenses')}
+            />
+          )}
+
+          {section === 'income' && (
+            <IncomeAccountsView
+              accounts={ledger.accounts}
+              incomes={ledger.incomes}
+              transfers={ledger.transfers}
+              summary={summary}
+              onSaveAccount={handleSaveAccount}
+              onDeleteAccount={handleDeleteAccount}
+              onSaveIncome={handleSaveIncome}
+              onDeleteIncome={handleDeleteIncome}
+              onSaveTransfer={handleSaveTransfer}
+            />
+          )}
+
+          {section === 'receivables' && (
+            <ReceivablesView
+              receivables={ledger.receivables}
+              repayments={ledger.repayments}
+              accounts={ledger.accounts}
+              onSaveReceivable={handleSaveReceivable}
+              onDeleteReceivable={handleDeleteReceivable}
+              onRecordRepayment={handleRecordReceivableRepayment}
+            />
+          )}
+
+          {section === 'expenses' && (
+            <ExpensesDebtsView
+              expenses={ledger.expenses}
+              debts={ledger.debts}
+              repayments={ledger.repayments}
+              accounts={ledger.accounts}
+              onSaveExpense={handleSaveExpense}
+              onPayExpense={handlePayExpense}
+              onDeleteExpense={handleDeleteExpense}
+              onSaveDebt={handleSaveDebt}
+              onDeleteDebt={handleDeleteDebt}
+              onRecordDebtRepayment={handleRecordDebtRepayment}
+            />
+          )}
+
+          {section === 'savings' && (
+            <SavingsView
+              ledger={ledger}
+              accounts={ledger.accounts}
+              onSaveGoal={handleSaveGoal}
+              onDeleteGoal={handleDeleteGoal}
+              onAddSavingsTransaction={handleAddSavingsTx}
+            />
+          )}
+
+          {section === 'plan' && (
+            <ThreeMonthPlanView
+              ledger={ledger}
+              summary={summary}
+              onToggleChecklist={handleTogglePlanItem}
+              onCaptureBaseline={handleCaptureBaseline}
+            />
+          )}
+
+          {section === 'reports' && <ReportsView ledger={ledger} summary={summary} />}
+
+          {section === 'settings' && (
+            <SettingsView
+              activeConfig={activeConfig}
+              allConfigs={allConfigs}
+              ledger={ledger}
+              pendingOps={pendingOps}
+              sessionToken={sessionToken}
+              onUpdateProfile={handleUpdateProfile}
+              onUpdateNotificationSettings={handleUpdateNotifSettings}
+              onSaveCustomerConfig={handleSaveCustomerConfig}
+              onSwitchCustomer={handleSwitchCustomer}
+              onCreateCustomer={handleCreateCustomer}
+              onSetPin={handleSetPin}
+              onTestGasPing={handleTestGasPing}
+              onInitGasDb={handleInitGasDb}
+              onSyncNow={syncPendingNow}
+              onPullFromGas={handlePullFromGas}
+              onResetEmptyData={handleResetEmptyData}
+              onImportBackupJson={handleImportBackupJson}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Mobile Fixed Bottom Navigation (<= 15% aggregate height with 52px header) */}
+      <nav
+        aria-label="Fitetezana finday"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 grid h-14 grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
+      >
+        {(
+          [
+            { id: 'dashboard', label: 'Fandraisana', icon: Home },
+            { id: 'income', label: 'Vola', icon: ArrowDownLeft },
+            { id: 'expenses', label: 'Haloa', icon: ArrowUpRight },
+            { id: 'savings', label: 'Tahiry', icon: PiggyBank },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const active = section === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => {
+                setSection(tab.id);
+                setMobileDrawerOpen(false);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+                active ? 'text-teal-800 font-semibold' : 'text-slate-500'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setMobileDrawerOpen((v) => !v)}
+          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+            mobileDrawerOpen ? 'text-teal-800 font-semibold' : 'text-slate-500'
+          }`}
+        >
+          <Menu className="h-4 w-4" />
+          <span>Hafa</span>
+        </button>
+      </nav>
+
+      {/* Mobile Secondary Drawer */}
+      {mobileDrawerOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 lg:hidden"
+          onClick={() => setMobileDrawerOpen(false)}
+        >
+          <div
+            className="absolute bottom-14 left-0 right-0 rounded-t-2xl border-t border-slate-200 bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <span className="text-sm font-semibold text-slate-900">
+                Fizarana hafa
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileDrawerOpen(false)}
+                aria-label="Hanakatona ny lisitra"
+                className="p-1 text-slate-500"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: 'receivables', label: 'Vola horaisina', icon: Users },
+                  { id: 'plan', label: 'Tanjona 3 volana', icon: Target },
+                  { id: 'reports', label: 'Tatitra', icon: BarChart3 },
+                  { id: 'settings', label: 'Fandrindrana', icon: Settings },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setSection(item.id);
+                      setMobileDrawerOpen(false);
+                    }}
+                    className={`flex min-h-[44px] items-center gap-2.5 rounded-lg border px-3 text-xs font-medium ${
+                      section === item.id
+                        ? 'border-teal-700 bg-teal-50 text-teal-900'
+                        : 'border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Toast Feedback */}
+      {toastMsg && (
+        <div
+          role="status"
+          className="fixed bottom-20 right-4 z-50 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg lg:bottom-6"
+        >
+          {toastMsg}
+        </div>
+      )}
+
+      <OfflineIndicator />
+      <PWAUpdateBanner />
+    </div>
+  );
+}

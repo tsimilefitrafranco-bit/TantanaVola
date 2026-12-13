@@ -1,0 +1,6 @@
+{
+  "name": "TantanaVola",
+  "description": "Rindran-kajy mpitantana vola manokana ho an'ny fandrindrana ny vola miditra, vola mivoaka, trosa, ary tahiry.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

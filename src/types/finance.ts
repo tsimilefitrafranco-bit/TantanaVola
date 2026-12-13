@@ -1,0 +1,332 @@
+export type AppSection =
+  | 'dashboard'
+  | 'income'
+  | 'receivables'
+  | 'expenses'
+  | 'savings'
+  | 'plan'
+  | 'reports'
+  | 'settings';
+
+export type OverviewPeriod = 'daily' | 'weekly' | 'monthly';
+
+export type AccountType = 'cash' | 'mobile' | 'bank';
+
+export interface Account {
+  id: string;
+  name: string;
+  type: AccountType;
+  initialBalance: number;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type IncomeSource =
+  | 'salary'
+  | 'business'
+  | 'sales'
+  | 'freelance'
+  | 'side_activity'
+  | 'from_person'
+  | 'other';
+
+export type IncomeStatus = 'received' | 'expected';
+
+export interface IncomeRecord {
+  id: string;
+  title: string;
+  source: IncomeSource;
+  amount: number;
+  status: IncomeStatus;
+  date: string;
+  accountId: string;
+  notes?: string;
+  linkedRepaymentId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ExpenseCategory =
+  | 'housing'
+  | 'education'
+  | 'food_daily'
+  | 'debts_obligations'
+  | 'leisure'
+  | 'savings_dev';
+
+export type ExpensePriority = 'urgent' | 'essential' | 'flexible';
+export type ExpenseObligation = 'mandatory' | 'optional';
+export type ExpenseFrequency =
+  | 'once'
+  | 'daily'
+  | 'weekly'
+  | 'monthly'
+  | 'yearly'
+  | 'custom';
+export type ExpenseStatus = 'planned' | 'partial' | 'paid' | 'overdue';
+
+export interface ExpenseRecord {
+  id: string;
+  name: string;
+  category: ExpenseCategory;
+  subcategory: string;
+  plannedAmount: number;
+  actualPaidAmount: number;
+  dueDate: string;
+  paymentDate?: string;
+  priority: ExpensePriority;
+  obligation: ExpenseObligation;
+  frequency: ExpenseFrequency;
+  customIntervalDays?: number;
+  status: ExpenseStatus;
+  accountId: string;
+  notes?: string;
+  linkedRepaymentId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type DebtStatus = 'unpaid' | 'partial' | 'paid' | 'overdue';
+
+export interface ReceivableRecord {
+  id: string;
+  debtorName: string;
+  phone?: string;
+  originalAmount: number;
+  repaidAmount: number;
+  reason: string;
+  createdDate: string;
+  expectedDate: string;
+  status: DebtStatus;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface DebtRecord {
+  id: string;
+  creditorName: string;
+  phone?: string;
+  originalAmount: number;
+  paidAmount: number;
+  reason: string;
+  createdDate: string;
+  dueDate: string;
+  status: DebtStatus;
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface RepaymentRecord {
+  id: string;
+  targetType: 'receivable' | 'debt';
+  targetId: string;
+  amount: number;
+  date: string;
+  accountId: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export type SavingsCategory =
+  | 'house'
+  | 'education'
+  | 'equipment'
+  | 'business'
+  | 'emergency'
+  | 'personal';
+
+export interface SavingsGoal {
+  id: string;
+  title: string;
+  category: SavingsCategory;
+  targetAmount: number;
+  targetDate: string;
+  accountId: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavingsTransaction {
+  id: string;
+  goalId: string;
+  type: 'deposit' | 'withdraw';
+  amount: number;
+  date: string;
+  accountId: string;
+  reason?: string;
+  createdAt: string;
+}
+
+export interface AccountTransfer {
+  id: string;
+  fromAccountId: string;
+  toAccountId: string;
+  amount: number;
+  date: string;
+  notes?: string;
+  createdAt: string;
+}
+
+export type NotificationKind =
+  | 'rent'
+  | 'utility'
+  | 'school'
+  | 'debt'
+  | 'receivable'
+  | 'savings'
+  | 'overdue';
+
+export type NotificationSeverity = 'info' | 'warning' | 'danger';
+
+export interface AppNotification {
+  id: string;
+  kind: NotificationKind;
+  title: string;
+  message: string;
+  dueDate: string;
+  severity: NotificationSeverity;
+  read: boolean;
+  relatedId: string;
+}
+
+export interface HistoryEvent {
+  id: string;
+  timestamp: string;
+  date: string;
+  kind:
+    | 'income'
+    | 'expense'
+    | 'receivable_repayment'
+    | 'debt_repayment'
+    | 'savings_deposit'
+    | 'savings_withdraw'
+    | 'transfer';
+  title: string;
+  amount: number;
+  accountId: string;
+  categoryLabel: string;
+  statusLabel: string;
+  refId: string;
+}
+
+export interface ThreeMonthPlanState {
+  startDate: string;
+  baselineAvailable: number;
+  baselineMonthlyExpense: number;
+  baselineSavingsRate: number;
+  baselineNonEssentialShare: number;
+  completedChecklistIds: string[];
+}
+
+export interface NotificationSettings {
+  enabled: boolean;
+  leadDays: number;
+  pushEnabled: boolean;
+  remindExpenses: boolean;
+  remindDebts: boolean;
+  remindReceivables: boolean;
+  remindSavings: boolean;
+}
+
+export interface UserProfile {
+  fullName: string;
+  householdLabel: string;
+  monthlyIncomeTarget: number;
+  monthlySavingsTarget: number;
+}
+
+export type SyncEntity =
+  | 'accounts'
+  | 'incomes'
+  | 'expenses'
+  | 'receivables'
+  | 'debts'
+  | 'repayments'
+  | 'savingsGoals'
+  | 'savingsTransactions'
+  | 'transfers'
+  | 'profile'
+  | 'plan'
+  | 'notificationsSettings';
+
+export type SyncStatusState =
+  | 'offline'
+  | 'online_local'
+  | 'syncing'
+  | 'synced'
+  | 'pending'
+  | 'error';
+
+export interface CustomerConfig {
+  customerId: string;
+  customerName: string;
+  mode: 'local' | 'gas';
+  webAppUrl: string;
+  backendVersion: string;
+  pinEnabled: boolean;
+  pinHash?: string;
+  pinSalt?: string;
+  failedAttempts: number;
+  lockedUntil?: number;
+  lastSyncedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SyncOperation {
+  opId: string;
+  entity: SyncEntity | string;
+  action: 'upsert' | 'delete';
+  recordId: string;
+  payload?: unknown;
+  createdAt: string;
+  updatedAt?: string;
+  attempts: number;
+  lastError?: string;
+}
+
+export interface LedgerData {
+  profile: UserProfile;
+  accounts: Account[];
+  incomes: IncomeRecord[];
+  expenses: ExpenseRecord[];
+  receivables: ReceivableRecord[];
+  debts: DebtRecord[];
+  repayments: RepaymentRecord[];
+  savingsGoals: SavingsGoal[];
+  savingsTransactions: SavingsTransaction[];
+  transfers: AccountTransfer[];
+  readNotificationIds: string[];
+  notificationsSettings: NotificationSettings;
+  plan: ThreeMonthPlanState;
+  tombstones?: Record<string, string>;
+  lastUpdatedAt: string;
+}
+
+export interface DashboardSummary {
+  totalInitialBalance: number;
+  totalIncomeReceived: number;
+  totalIncomeExpected: number;
+  totalExpensesPaid: number;
+  totalUpcomingExpenses: number;
+  totalReceivablesOutstanding: number;
+  totalDebtsOutstanding: number;
+  totalSavings: number;
+  availableMoney: number;
+  reservedMandatory: number;
+  safelySpendable: number;
+  periodIncome: number;
+  periodExpenses: number;
+  periodSavings: number;
+  accountBalances: Record<string, number>;
+}
+
+export interface FinancialAdviceItem {
+  id: string;
+  severity: 'info' | 'warning' | 'danger' | 'positive';
+  title: string;
+  explanation: string;
+  metricText: string;
+}
