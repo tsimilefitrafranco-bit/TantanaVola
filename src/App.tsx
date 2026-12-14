@@ -6,10 +6,12 @@ import {
   Bell,
   Home,
   Lock,
+  LogOut,
   Menu,
   PiggyBank,
   Plus,
   Settings,
+  ShieldCheck,
   Target,
   Users,
   Wallet,
@@ -19,6 +21,7 @@ import type {
   Account,
   AccountTransfer,
   AppSection,
+  AuthenticatedUser,
   CustomerConfig,
   DebtRecord,
   ExpenseRecord,
@@ -47,7 +50,6 @@ import {
 import { todayIsoDate } from './lib/malagasy';
 import {
   checkPinRateLimit,
-  decodeCustomerLinkPayload,
   generateSalt,
   generateUuid,
   hashPin,
@@ -56,16 +58,16 @@ import {
 } from './lib/security';
 import { createEmptyLedger, stripLegacyDemoRecords } from './lib/seed';
 import {
+  clearOfflineAuthSession,
   enqueueSyncOperations,
-  getActiveCustomerId,
   getCustomerConfig,
-  listCustomerConfigs,
   loadCustomerLedger,
+  loadOfflineAuthSession,
   loadSyncQueue,
   saveCustomerConfig,
   saveCustomerLedger,
+  saveOfflineAuthSession,
   saveSyncQueue,
-  setActiveCustomerId,
 } from './lib/storage';
 import {
   buildSyncOp,
@@ -74,12 +76,15 @@ import {
   mergeLedgers,
 } from './lib/syncEngine';
 import {
-  authenticateGasSession,
-  initGasDatabase,
   pingGasBackend,
   pullGasLedger,
   pushSyncBatchToGas,
 } from './lib/gasClient';
+import {
+  fetchBootstrapStatus,
+  fetchCurrentSession,
+  logoutSession,
+} from './lib/authClient';
 import { useOnlineStatus } from './hooks/usePWA';
 import { DashboardView } from './components/DashboardView';
 import { IncomeAccountsView } from './components/IncomeAccountsView';
@@ -89,6 +94,8 @@ import { SavingsView } from './components/SavingsView';
 import { ThreeMonthPlanView } from './components/ThreeMonthPlanView';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
+import { AdminView } from './components/AdminView';
+import { AuthGate } from './components/AuthGate';
 import { PinGate } from './components/PinGate';
 import {
   OfflineIndicator,
@@ -111,26 +118,33 @@ const NAV_ITEMS: { id: AppSection; label: string; icon: React.ComponentType<{ cl
 export default function App() {
   const isOnline = useOnlineStatus();
   const [booting, setBooting] = useState(true);
+  const [authUser, setAuthUser] = useState<AuthenticatedUser | null>(null);
+  const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  const [initialResetToken, setInitialResetToken] = useState('');
+
   const [section, setSection] = useState<AppSection>('dashboard');
   const [period, setPeriod] = useState<OverviewPeriod>('monthly');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
-  const [allConfigs, setAllConfigs] = useState<CustomerConfig[]>([]);
   const [activeConfig, setActiveConfig] = useState<CustomerConfig | null>(null);
   const [ledger, setLedger] = useState<LedgerData | null>(null);
   const [pendingOps, setPendingOps] = useState<SyncOperation[]>([]);
   const [unlocked, setUnlocked] = useState(false);
-  const [sessionToken, setSessionToken] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showNotifPanel, setShowNotifPanel] = useState(false);
 
+  const authUserRef = useRef<AuthenticatedUser | null>(null);
   const ledgerRef = useRef<LedgerData | null>(null);
   const pendingOpsRef = useRef<SyncOperation[]>([]);
   const syncInFlightRef = useRef(false);
-  const unlockedPinHashRef = useRef<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    authUserRef.current = authUser;
+  }, [authUser]);
 
   useEffect(() => {
     ledgerRef.current = ledger;
@@ -148,66 +162,180 @@ export default function App() {
     }, 3600);
   }, []);
 
+  const activateAuthenticatedUser = useCallback(async (user: AuthenticatedUser) => {
+    const nowIso = new Date().toISOString();
+    await saveOfflineAuthSession(user);
+
+    const existing = await getCustomerConfig(user.id);
+    const mergedCfg: CustomerConfig = existing
+      ? {
+          ...existing,
+          customerName: user.fullName,
+          mode: user.hasRemoteSync ? 'gas' : 'local',
+          webAppUrl: '',
+          updatedAt: nowIso,
+        }
+      : {
+          customerId: user.id,
+          customerName: user.fullName,
+          mode: user.hasRemoteSync ? 'gas' : 'local',
+          webAppUrl: '',
+          backendVersion: '1.0.0',
+          pinEnabled: false,
+          failedAttempts: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+    await saveCustomerConfig(mergedCfg);
+
+    let loadedLedger = await loadCustomerLedger(user.id);
+    if (!loadedLedger) {
+      loadedLedger = createEmptyLedger(user.fullName);
+      await saveCustomerLedger(user.id, loadedLedger);
+    }
+
+    const ops = await loadSyncQueue(user.id);
+    authUserRef.current = user;
+    ledgerRef.current = loadedLedger;
+    pendingOpsRef.current = ops;
+    setAuthUser(user);
+    setActiveConfig(mergedCfg);
+    setLedger(loadedLedger);
+    setPendingOps(ops);
+    setSyncError(null);
+    setSessionNotice(null);
+    setSection('dashboard');
+    setUnlocked(!mergedCfg.pinEnabled);
+  }, []);
+
+  const terminateSession = useCallback(async (notice?: string) => {
+    await clearOfflineAuthSession();
+    authUserRef.current = null;
+    ledgerRef.current = null;
+    pendingOpsRef.current = [];
+    setAuthUser(null);
+    setActiveConfig(null);
+    setLedger(null);
+    setPendingOps([]);
+    setUnlocked(false);
+    setSyncError(null);
+    setMobileDrawerOpen(false);
+    setShowNotifPanel(false);
+    setSection('dashboard');
+    setSessionNotice(notice ?? null);
+  }, []);
+
+  const revalidateOnlineSession = useCallback(async (): Promise<{
+    ok: boolean;
+    offline?: boolean;
+  }> => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { ok: true, offline: true };
+    }
+    const res = await fetchCurrentSession();
+    if (res.statusCode === 0) {
+      return { ok: true, offline: true };
+    }
+    if (res.statusCode === 401 || res.statusCode === 403 || !res.ok || !res.data?.user) {
+      await terminateSession(
+        res.messageMg || 'Tapitra na nesorina ny fahazoan-dalana amin’ny kaontinao.'
+      );
+      return { ok: false };
+    }
+    const freshUser = res.data.user;
+    if (freshUser.status !== 'active') {
+      await terminateSession('Voasakana na miandry fankatoavana ity kaonty ity.');
+      return { ok: false };
+    }
+    await saveOfflineAuthSession(freshUser);
+    authUserRef.current = freshUser;
+    setAuthUser(freshUser);
+    setActiveConfig((prev) =>
+      prev && prev.customerId === freshUser.id
+        ? {
+            ...prev,
+            customerName: freshUser.fullName,
+            mode: freshUser.hasRemoteSync ? 'gas' : 'local',
+            webAppUrl: '',
+          }
+        : prev
+    );
+    return { ok: true };
+  }, [terminateSession]);
+
   const bootstrap = useCallback(async () => {
     setBooting(true);
     const params = new URLSearchParams(window.location.search);
-    const linkParam = params.get('c');
-    const autostart = params.get('autostart') === '1';
+    const tokenParam = params.get('resetToken') || '';
+    if (tokenParam) {
+      setInitialResetToken(tokenParam);
+      params.delete('resetToken');
+      const nextSearch = params.toString();
+      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState({}, '', nextUrl);
+    }
 
-    let targetCustomerId = await getActiveCustomerId();
-    if (linkParam) {
-      const payload = decodeCustomerLinkPayload(linkParam);
-      if (payload) {
-        const existing = await getCustomerConfig(payload.cid);
-        const nowIso = new Date().toISOString();
-        const merged: CustomerConfig = existing
-          ? {
-              ...existing,
-              customerName: payload.name,
-              mode: payload.mode,
-              webAppUrl: payload.url || existing.webAppUrl,
-              updatedAt: nowIso,
-            }
-          : {
-              customerId: payload.cid,
-              customerName: payload.name,
-              mode: payload.mode,
-              webAppUrl: payload.url || '',
-              backendVersion: '1.0.0',
-              pinEnabled: false,
-              failedAttempts: 0,
-              createdAt: nowIso,
-              updatedAt: nowIso,
-            };
-        await saveCustomerConfig(merged);
-        await setActiveCustomerId(merged.customerId);
-        targetCustomerId = merged.customerId;
+    const browserOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+    if (browserOnline) {
+      const [statusRes, sessionRes] = await Promise.all([
+        fetchBootstrapStatus(),
+        fetchCurrentSession(),
+      ]);
+      if (statusRes.ok && statusRes.data) {
+        setNeedsAdminSetup(Boolean(statusRes.data.needsAdminSetup));
       }
+
+      if (sessionRes.ok && sessionRes.data?.user && sessionRes.data.user.status === 'active') {
+        await activateAuthenticatedUser(sessionRes.data.user);
+        setBooting(false);
+        return;
+      }
+
+      if (sessionRes.statusCode === 401 || sessionRes.statusCode === 403) {
+        await terminateSession(
+          sessionRes.statusCode === 403
+            ? sessionRes.messageMg || 'Voasakana na miandry fankatoavana ity kaonty ity.'
+            : undefined
+        );
+        setBooting(false);
+        return;
+      }
+      // Network unreachable (statusCode === 0) falls through to offline verification
     }
 
-    const configs = await listCustomerConfigs();
-    let active = configs.find((c) => c.customerId === targetCustomerId) ?? configs[0];
-    await setActiveCustomerId(active.customerId);
-
-    let loadedLedger = await loadCustomerLedger(active.customerId);
-    if (!loadedLedger) {
-      loadedLedger = createEmptyLedger(active.customerName);
-      await saveCustomerLedger(active.customerId, loadedLedger);
+    const offlineSession = await loadOfflineAuthSession();
+    if (offlineSession && offlineSession.user.status === 'active') {
+      await activateAuthenticatedUser(offlineSession.user);
+    } else {
+      await terminateSession();
     }
-
-    const ops = await loadSyncQueue(active.customerId);
-
-    setAllConfigs(configs);
-    setActiveConfig(active);
-    setLedger(loadedLedger);
-    setPendingOps(ops);
-    setUnlocked(autostart || !active.pinEnabled);
     setBooting(false);
-  }, []);
+  }, [activateAuthenticatedUser, terminateSession]);
 
   useEffect(() => {
-    bootstrap();
+    void bootstrap();
   }, [bootstrap]);
+
+  useEffect(() => {
+    if (!authUser || !isOnline) return;
+    void revalidateOnlineSession();
+  }, [isOnline, authUser?.id, revalidateOnlineSession]);
+
+  useEffect(() => {
+    if (!authUser) return;
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        void revalidateOnlineSession();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [authUser, revalidateOnlineSession]);
 
   const summary = useMemo(() => {
     if (!ledger) return null;
@@ -268,14 +396,15 @@ export default function App() {
     [activeConfig]
   );
 
-  // Conflict-safe automatic & manual sync when online + authenticated with GAS
+  // Conflict-safe automatic & manual sync through server-verified GAS proxy
   const syncPendingNow = useCallback(async (): Promise<{ ok: boolean; msg: string }> => {
     const currentLedger = ledgerRef.current;
     const opsToSync = pendingOpsRef.current;
-    if (!activeConfig || !currentLedger) {
-      return { ok: false, msg: 'Tsy mbola vonona ny kaonty.' };
+    const currentUser = authUserRef.current;
+    if (!activeConfig || !currentLedger || !currentUser) {
+      return { ok: false, msg: 'Tsy mbola voamarina ny kaonty.' };
     }
-    if (activeConfig.mode !== 'gas' || !activeConfig.webAppUrl) {
+    if (!currentUser.hasRemoteSync || activeConfig.mode !== 'gas') {
       return { ok: true, msg: 'Miasa amin’ny tahiry eto an-toerana ity kaonty ity.' };
     }
     if (!isOnline) {
@@ -284,23 +413,21 @@ export default function App() {
         msg: 'Tsy misy aterineto — Voatahiry eto an-toerana aloha ny fanovana.',
       };
     }
-    let activeToken = sessionToken;
-    if (!activeToken && unlockedPinHashRef.current) {
-      const authRes = await authenticateGasSession(
-        activeConfig,
-        unlockedPinHashRef.current
-      );
-      if (authRes.ok && authRes.data?.sessionToken) {
-        activeToken = authRes.data.sessionToken;
-        setSessionToken(activeToken);
-      }
+
+    const sessionCheck = await revalidateOnlineSession();
+    if (!sessionCheck.ok) {
+      return {
+        ok: false,
+        msg: 'Tapitra na voasakana ny fahazoan-dalana amin’ny kaontinao.',
+      };
     }
-    if (!activeToken) {
-      const errMsg =
-        'Mila manokatra fidirana amin’ny teny miafina vao afaka mifandray amin’ny Google Sheets.';
-      setSyncError(errMsg);
-      return { ok: false, msg: errMsg };
+    if (sessionCheck.offline) {
+      return {
+        ok: false,
+        msg: 'Tsy misy aterineto — Voatahiry eto an-toerana aloha ny fanovana.',
+      };
     }
+
     if (syncInFlightRef.current) {
       return { ok: true, msg: 'Efa eo am-pampifanarahana...' };
     }
@@ -310,19 +437,21 @@ export default function App() {
     setSyncError(null);
 
     try {
-      const res = await pushSyncBatchToGas(
-        activeConfig,
-        activeToken,
-        opsToSync,
-        currentLedger
-      );
+      const res = await pushSyncBatchToGas(opsToSync, currentLedger);
+
+      if (res.authRevoked) {
+        await terminateSession(
+          res.messageMg || 'Tapitra na voasakana ny fahazoan-dalana amin’ny kaontinao.'
+        );
+        return {
+          ok: false,
+          msg: res.messageMg || 'Tapitra na voasakana ny fahazoan-dalana.',
+        };
+      }
 
       if (!res.ok) {
         const errMsg =
           res.messageMg || 'Tsy nahomby ny fampifanarahana amin’ny Google Sheets.';
-        if (res.errorCode === 'SESSION_EXPIRED' || res.errorCode === 'UNAUTHORIZED') {
-          setSessionToken(null);
-        }
         // NEVER delete local transactions or pending ops on server error
         const failedQueue = markFailedOperations(pendingOpsRef.current, errMsg);
         await saveSyncQueue(activeConfig.customerId, failedQueue);
@@ -371,14 +500,14 @@ export default function App() {
       syncInFlightRef.current = false;
       setIsSyncing(false);
     }
-  }, [activeConfig, isOnline, sessionToken]);
+  }, [activeConfig, isOnline, revalidateOnlineSession, terminateSession]);
 
   useEffect(() => {
     if (
       isOnline &&
+      authUser?.hasRemoteSync &&
       unlocked &&
       activeConfig?.mode === 'gas' &&
-      (sessionToken || unlockedPinHashRef.current) &&
       pendingOps.length > 0 &&
       !syncInFlightRef.current
     ) {
@@ -386,13 +515,13 @@ export default function App() {
       const delayMs =
         maxAttempts === 0 ? 150 : Math.min(60000, 5000 * Math.pow(2, maxAttempts - 1));
       const timer = setTimeout(() => {
-        syncPendingNow();
+        void syncPendingNow();
       }, delayMs);
       return () => clearTimeout(timer);
     }
-  }, [isOnline, unlocked, activeConfig, sessionToken, pendingOps, syncPendingNow]);
+  }, [isOnline, authUser?.hasRemoteSync, unlocked, activeConfig, pendingOps, syncPendingNow]);
 
-  // PIN unlock handler
+  // Secondary device PIN unlock handler
   const handleUnlock = async (
     pin: string
   ): Promise<{ ok: boolean; errorMg?: string }> => {
@@ -425,16 +554,6 @@ export default function App() {
       };
       await saveCustomerConfig(resetCfg);
       setActiveConfig(resetCfg);
-
-      const computedHash = await hashPin(pin, resetCfg.pinSalt!);
-      unlockedPinHashRef.current = computedHash;
-
-      if (resetCfg.mode === 'gas' && resetCfg.webAppUrl && isOnline) {
-        const authRes = await authenticateGasSession(resetCfg, computedHash);
-        if (authRes.ok && authRes.data?.sessionToken) {
-          setSessionToken(authRes.data.sessionToken);
-        }
-      }
       setUnlocked(true);
       return { ok: true };
     }
@@ -964,72 +1083,11 @@ export default function App() {
   const handleSaveCustomerConfig = async (cfg: CustomerConfig) => {
     await saveCustomerConfig(cfg);
     setActiveConfig(cfg);
-    setAllConfigs(await listCustomerConfigs());
-  };
-
-  const handleSwitchCustomer = async (customerId: string) => {
-    await setActiveCustomerId(customerId);
-    const cfg = await getCustomerConfig(customerId);
-    if (!cfg) return;
-    let led = await loadCustomerLedger(customerId);
-    if (!led) {
-      led = createEmptyLedger(cfg.customerName);
-      await saveCustomerLedger(customerId, led);
-    }
-    const ops = await loadSyncQueue(customerId);
-    setActiveConfig(cfg);
-    setLedger(led);
-    ledgerRef.current = led;
-    setPendingOps(ops);
-    pendingOpsRef.current = ops;
-    unlockedPinHashRef.current = null;
-    setSessionToken(null);
-    setSyncError(null);
-    setSection('dashboard');
-    setUnlocked(!cfg.pinEnabled);
-    showToast(`Nifindra tamin’ny kaonty ${cfg.customerName}.`);
-  };
-
-  const handleCreateCustomer = async (
-    customerId: string,
-    customerName: string,
-    mode: 'local' | 'gas',
-    webAppUrl: string
-  ) => {
-    const nowIso = new Date().toISOString();
-    const newCfg: CustomerConfig = {
-      customerId,
-      customerName,
-      mode,
-      webAppUrl,
-      backendVersion: '1.0.0',
-      pinEnabled: false,
-      failedAttempts: 0,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    };
-    await saveCustomerConfig(newCfg);
-    const freshLedger = createEmptyLedger(customerName);
-    await saveCustomerLedger(customerId, freshLedger);
-    await setActiveCustomerId(customerId);
-    setAllConfigs(await listCustomerConfigs());
-    setActiveConfig(newCfg);
-    ledgerRef.current = freshLedger;
-    setLedger(freshLedger);
-    pendingOpsRef.current = [];
-    setPendingOps([]);
-    unlockedPinHashRef.current = null;
-    setSessionToken(null);
-    setSyncError(null);
-    setSection('dashboard');
-    setUnlocked(true);
   };
 
   const handleSetPin = async (pin: string | null) => {
     if (!activeConfig) return;
     if (!pin) {
-      unlockedPinHashRef.current = null;
-      setSessionToken(null);
       const updated: CustomerConfig = {
         ...activeConfig,
         pinEnabled: false,
@@ -1044,7 +1102,6 @@ export default function App() {
     }
     const salt = generateSalt();
     const hash = await hashPin(pin, salt);
-    unlockedPinHashRef.current = hash;
     const updated: CustomerConfig = {
       ...activeConfig,
       pinEnabled: true,
@@ -1058,40 +1115,16 @@ export default function App() {
   };
 
   const handleTestGasPing = async () => {
-    if (!activeConfig) return { ok: false, msg: 'Tsy hita ny kaonty.' };
-    const res = await pingGasBackend(activeConfig);
+    if (!authUser) return { ok: false, msg: 'Tsy mbola tafiditra ny kaonty.' };
+    const res = await pingGasBackend();
+    if (res.authRevoked) {
+      await terminateSession(res.messageMg);
+    }
     return {
       ok: res.ok,
       msg: res.ok
         ? `Nifandray tsara tamin’ny Google Apps Script (dika ${res.data?.backendVersion ?? '1.0.0'}).`
         : res.messageMg || 'Tsy nahomby ny fifandraisana.',
-    };
-  };
-
-  const handleInitGasDb = async (pinForInit: string) => {
-    if (!activeConfig) return { ok: false, msg: 'Tsy hita ny kaonty.' };
-    const salt = activeConfig.pinSalt || generateSalt();
-    const hash = activeConfig.pinHash || (await hashPin(pinForInit, salt));
-    const res = await initGasDatabase(activeConfig, hash, salt);
-    if (!res.ok) {
-      return { ok: false, msg: res.messageMg || 'Tsy tontosa ny fanomanana Google Sheets.' };
-    }
-    const updated: CustomerConfig = {
-      ...activeConfig,
-      pinEnabled: true,
-      pinHash: hash,
-      pinSalt: salt,
-      updatedAt: new Date().toISOString(),
-    };
-    await handleSaveCustomerConfig(updated);
-    unlockedPinHashRef.current = hash;
-    const authRes = await authenticateGasSession(updated, hash);
-    if (authRes.ok && authRes.data?.sessionToken) {
-      setSessionToken(authRes.data.sessionToken);
-    }
-    return {
-      ok: true,
-      msg: 'Voaforona ny takelaka 12 tao amin’ny Google Sheets ary voaaro amin’ny teny miafina.',
     };
   };
 
@@ -1102,13 +1135,17 @@ export default function App() {
         msg: 'Tsy misy aterineto — Mampiasa ny angona eto an-toerana ny fampiharana.',
       };
     }
-    if (!activeConfig || !sessionToken) {
+    if (!activeConfig || !authUser) {
       return {
         ok: false,
-        msg: 'Mila hidiana sy sokafana amin’ny teny miafina aloha hahazoana alalana.',
+        msg: 'Mila miditra kaonty aloha vao afaka misintona angona.',
       };
     }
-    const res = await pullGasLedger(activeConfig, sessionToken);
+    const res = await pullGasLedger();
+    if (res.authRevoked) {
+      await terminateSession(res.messageMg);
+      return { ok: false, msg: res.messageMg || 'Voasakana ny kaontinao.' };
+    }
     if (!res.ok) {
       return { ok: false, msg: res.messageMg || 'Tsy nahomby ny fisintonana angona.' };
     }
@@ -1122,6 +1159,11 @@ export default function App() {
       return { ok: true, msg: 'Voasintona sy nampifandraisina ny angona avy any amin’ny Google Sheets.' };
     }
     return { ok: true, msg: 'Tsy mbola misy angona voatahiry any amin’ny Google Sheets.' };
+  };
+
+  const handleLogout = async () => {
+    await logoutSession();
+    await terminateSession();
   };
 
   const handleResetEmptyData = async () => {
@@ -1194,7 +1236,7 @@ export default function App() {
     }));
   };
 
-  if (booting || !activeConfig || !ledger || !summary) {
+  if (booting) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
         <div className="text-center space-y-2">
@@ -1207,15 +1249,55 @@ export default function App() {
     );
   }
 
+  if (!authUser || authUser.status !== 'active') {
+    return (
+      <>
+        <AuthGate
+          isOnline={isOnline}
+          needsAdminSetup={needsAdminSetup}
+          initialResetToken={initialResetToken}
+          sessionNotice={sessionNotice}
+          onAuthenticated={async (user) => {
+            await activateAuthenticatedUser(user);
+          }}
+          onAdminBootstrapped={async (user) => {
+            setNeedsAdminSetup(false);
+            await activateAuthenticatedUser(user);
+          }}
+        />
+        <OfflineIndicator />
+        <PWAUpdateBanner />
+      </>
+    );
+  }
+
+  if (!activeConfig || !ledger || !summary) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+        <div className="text-center space-y-2">
+          <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-teal-700 border-t-transparent" />
+          <p className="text-sm font-medium text-slate-700">
+            Mamoaka ny tahiry manokana...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (!unlocked && activeConfig.pinEnabled) {
     return <PinGate config={activeConfig} onUnlock={handleUnlock} />;
   }
 
+  const visibleNavItems =
+    authUser.role === 'admin'
+      ? [...NAV_ITEMS, { id: 'admin' as AppSection, label: 'Mpanjifa', icon: ShieldCheck }]
+      : NAV_ITEMS;
+
   const currentNavLabel =
-    NAV_ITEMS.find((n) => n.id === section)?.label ?? 'Fandraisana';
+    visibleNavItems.find((n) => n.id === section)?.label ?? 'Fandraisana';
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 lg:flex">
+    <div className="min-h-screen w-full max-w-full bg-slate-50 text-slate-900 lg:flex">
       {/* Desktop Sidebar */}
       <aside className="no-print hidden lg:flex lg:w-64 lg:flex-col lg:border-r lg:border-slate-200 lg:bg-white lg:fixed lg:inset-y-0">
         <div className="flex h-16 items-center justify-between border-b border-slate-100 px-6">
@@ -1231,8 +1313,8 @@ export default function App() {
           </a>
         </div>
 
-        <nav className="flex-1 space-y-1 p-4" aria-label="Fitetezana fototra">
-          {NAV_ITEMS.map((item) => {
+        <nav className="flex-1 space-y-1 p-4 overflow-y-auto" aria-label="Fitetezana fototra">
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
             return (
@@ -1258,26 +1340,37 @@ export default function App() {
         </nav>
 
         <div className="border-t border-slate-100 p-4 space-y-2 text-xs text-slate-500">
-          <p className="font-semibold text-slate-800 truncate">{activeConfig.customerName}</p>
-          <p className="truncate">
-            {activeConfig.mode === 'gas'
-              ? 'Google Sheets manokana'
-              : 'Tahiry eto an-toerana'}
-          </p>
+          <div className="space-y-0.5 min-w-0">
+            <p className="font-semibold text-slate-800 truncate">{authUser.fullName}</p>
+            <p className="font-mono text-[11px] text-slate-500 truncate">{authUser.email}</p>
+            <p className="truncate">
+              {authUser.hasRemoteSync
+                ? 'Google Sheets manokana'
+                : 'Tahiry eto an-toerana'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="flex w-full min-h-[38px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 hover:text-red-700"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            <span>Hivoaka</span>
+          </button>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0">
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0 max-w-full">
         {/* Top Bar (3-zone contract: Title — Status/Utilities — 1 Primary Action) */}
-        <header className="no-print sticky top-0 z-30 flex h-13 sm:h-14 lg:h-16 items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 bg-white/95 px-3 sm:px-5 lg:px-8 backdrop-blur-md">
+        <header className="no-print sticky top-0 z-30 flex h-13 sm:h-14 lg:h-16 w-full max-w-full items-center justify-between gap-1.5 sm:gap-4 border-b border-slate-200 bg-white/95 px-2.5 sm:px-5 lg:px-8 backdrop-blur-md">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <h1 className="text-sm sm:text-base lg:text-lg font-bold tracking-tight text-slate-900 truncate">
               {currentNavLabel}
             </h1>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 min-[360px]:gap-1.5 sm:gap-2 shrink-0 max-w-full">
             <SyncStatusBadge
               status={syncStatus}
               pendingCount={pendingOps.length}
@@ -1307,7 +1400,7 @@ export default function App() {
               </button>
 
               {showNotifPanel && (
-                <div className="fixed left-3 right-3 top-14 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 rounded-xl border border-slate-200 bg-white p-4 shadow-xl z-50">
+                <div className="fixed left-2.5 right-2.5 top-14 max-h-[75dvh] overflow-y-auto sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 sm:max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-4 shadow-xl z-50">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="text-xs font-semibold text-slate-900">
                       Fampahatsiahivana ({reminders.length})
@@ -1328,7 +1421,7 @@ export default function App() {
                   ) : (
                     <ul className="mt-2 max-h-64 space-y-2 overflow-y-auto text-xs">
                       {reminders.map((r) => (
-                        <li key={r.id} className="border-b border-slate-100 pb-2 last:border-0">
+                        <li key={r.id} className="border-b border-slate-100 pb-2 last:border-0 break-words">
                           <p className="font-semibold text-slate-900">{r.title}</p>
                           <p className="text-slate-600">{r.message}</p>
                         </li>
@@ -1343,12 +1436,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  unlockedPinHashRef.current = null;
-                  setSessionToken(null);
                   setUnlocked(false);
                 }}
                 aria-label="Hidio ny kaonty"
-                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 active:scale-[0.97]"
+                className="flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 active:scale-[0.97]"
               >
                 <Lock className="h-4 w-4" />
               </button>
@@ -1358,7 +1449,7 @@ export default function App() {
               type="button"
               onClick={() => setSection('income')}
               aria-label="Hampiditra vola"
-              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-teal-800 active:scale-[0.98] whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-2 sm:px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-teal-800 active:scale-[0.98] whitespace-nowrap shrink-0"
             >
               <Plus className="h-4 w-4 shrink-0" />
               <span className="hidden sm:inline">Hampiditra vola</span>
@@ -1368,7 +1459,7 @@ export default function App() {
         </header>
 
         {/* Main View */}
-        <main className="flex-1 px-3 py-4 pb-20 sm:px-5 sm:py-6 lg:px-8 lg:py-8 lg:pb-12 max-w-7xl w-full mx-auto min-w-0">
+        <main className="flex-1 px-2.5 py-3.5 pb-20 sm:px-5 sm:py-6 lg:px-8 lg:py-8 lg:pb-12 max-w-7xl w-full mx-auto min-w-0">
           {section === 'dashboard' && (
             <DashboardView
               ledger={ledger}
@@ -1446,24 +1537,24 @@ export default function App() {
 
           {section === 'settings' && (
             <SettingsView
+              authUser={authUser}
               activeConfig={activeConfig}
-              allConfigs={allConfigs}
               ledger={ledger}
               pendingOps={pendingOps}
-              sessionToken={sessionToken}
               onUpdateProfile={handleUpdateProfile}
               onUpdateNotificationSettings={handleUpdateNotifSettings}
-              onSaveCustomerConfig={handleSaveCustomerConfig}
-              onSwitchCustomer={handleSwitchCustomer}
-              onCreateCustomer={handleCreateCustomer}
               onSetPin={handleSetPin}
               onTestGasPing={handleTestGasPing}
-              onInitGasDb={handleInitGasDb}
               onSyncNow={syncPendingNow}
               onPullFromGas={handlePullFromGas}
               onResetEmptyData={handleResetEmptyData}
               onImportBackupJson={handleImportBackupJson}
+              onLogout={handleLogout}
             />
+          )}
+
+          {section === 'admin' && authUser.role === 'admin' && (
+            <AdminView currentAdminId={authUser.id} />
           )}
         </main>
       </div>
@@ -1471,7 +1562,7 @@ export default function App() {
       {/* Mobile Fixed Bottom Navigation */}
       <nav
         aria-label="Fitetezana finday"
-        className="no-print fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden pb-[env(safe-area-inset-bottom)]"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 grid w-full max-w-full grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden pb-[env(safe-area-inset-bottom)]"
       >
         {(
           [
@@ -1491,38 +1582,38 @@ export default function App() {
                 setSection(tab.id);
                 setMobileDrawerOpen(false);
               }}
-              className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-0.5 text-[9.5px] min-[360px]:text-[11px] font-medium transition-colors active:bg-slate-100 ${
+              className={`relative flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden px-0.5 text-[9.5px] min-[360px]:text-[11px] font-medium transition-colors active:bg-slate-100 ${
                 active ? 'bg-teal-50/70 text-teal-800 font-semibold' : 'text-slate-600'
               }`}
             >
               {active && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 left-3 right-3 h-0.5 rounded-b bg-teal-700"
+                  className="absolute top-0 left-2 right-2 h-0.5 rounded-b bg-teal-700"
                 />
               )}
               <Icon className="h-4 w-4 shrink-0" />
-              <span className="truncate max-w-full">{tab.label}</span>
+              <span className="max-w-full truncate px-0.5 leading-tight">{tab.label}</span>
             </button>
           );
         })}
         <button
           type="button"
           onClick={() => setMobileDrawerOpen((v) => !v)}
-          className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-0.5 text-[9.5px] min-[360px]:text-[11px] font-medium transition-colors active:bg-slate-100 ${
-            mobileDrawerOpen || ['receivables', 'plan', 'reports', 'settings'].includes(section)
+          className={`relative flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden px-0.5 text-[9.5px] min-[360px]:text-[11px] font-medium transition-colors active:bg-slate-100 ${
+            mobileDrawerOpen || ['receivables', 'plan', 'reports', 'settings', 'admin'].includes(section)
               ? 'bg-teal-50/70 text-teal-800 font-semibold'
               : 'text-slate-600'
           }`}
         >
-          {['receivables', 'plan', 'reports', 'settings'].includes(section) && (
+          {['receivables', 'plan', 'reports', 'settings', 'admin'].includes(section) && (
             <span
               aria-hidden="true"
-              className="absolute top-0 left-3 right-3 h-0.5 rounded-b bg-teal-700"
+              className="absolute top-0 left-2 right-2 h-0.5 rounded-b bg-teal-700"
             />
           )}
           <Menu className="h-4 w-4 shrink-0" />
-          <span>Hafa</span>
+          <span className="max-w-full truncate px-0.5 leading-tight">Hafa</span>
         </button>
       </nav>
 
@@ -1533,18 +1624,23 @@ export default function App() {
           onClick={() => setMobileDrawerOpen(false)}
         >
           <div
-            className="absolute bottom-[52px] left-0 right-0 rounded-t-2xl border-t border-slate-200 bg-white p-4 sm:p-5 shadow-xl pb-[calc(1rem+env(safe-area-inset-bottom))]"
+            className="absolute bottom-[52px] left-0 right-0 max-h-[calc(100dvh-4.5rem)] overflow-y-auto rounded-t-2xl border-t border-slate-200 bg-white p-3.5 sm:p-5 shadow-xl pb-[calc(1rem+env(safe-area-inset-bottom))]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-              <span className="text-sm font-semibold text-slate-900">
-                Fizarana hafa
-              </span>
+              <div className="min-w-0">
+                <span className="text-sm font-semibold text-slate-900 block truncate">
+                  {authUser.fullName}
+                </span>
+                <span className="text-[11px] font-mono text-slate-500 block truncate">
+                  {authUser.email}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileDrawerOpen(false)}
                 aria-label="Hanakatona ny lisitra"
-                className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600"
+                className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1552,11 +1648,14 @@ export default function App() {
             <div className="mt-3 grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
               {(
                 [
-                  { id: 'receivables', label: 'Vola horaisina', icon: Users },
-                  { id: 'plan', label: 'Tanjona 3 volana', icon: Target },
-                  { id: 'reports', label: 'Tatitra', icon: BarChart3 },
-                  { id: 'settings', label: 'Fandrindrana', icon: Settings },
-                ] as const
+                  { id: 'receivables' as AppSection, label: 'Vola horaisina', icon: Users },
+                  { id: 'plan' as AppSection, label: 'Tanjona 3 volana', icon: Target },
+                  { id: 'reports' as AppSection, label: 'Tatitra', icon: BarChart3 },
+                  { id: 'settings' as AppSection, label: 'Fandrindrana', icon: Settings },
+                  ...(authUser.role === 'admin'
+                    ? [{ id: 'admin' as AppSection, label: 'Mpanjifa', icon: ShieldCheck }]
+                    : []),
+                ]
               ).map((item) => {
                 const Icon = item.icon;
                 return (
@@ -1567,7 +1666,7 @@ export default function App() {
                       setSection(item.id);
                       setMobileDrawerOpen(false);
                     }}
-                    className={`flex min-h-[44px] items-center gap-2.5 rounded-lg border px-3 text-xs font-semibold transition-colors active:scale-[0.98] ${
+                    className={`flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-lg border px-3 text-xs font-semibold transition-colors active:scale-[0.98] ${
                       section === item.id
                         ? 'border-teal-700 bg-teal-50 text-teal-900'
                         : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
@@ -1579,8 +1678,16 @@ export default function App() {
                 );
               })}
             </div>
-            <div className="mt-3 flex justify-stretch sm:hidden">
+            <div className="mt-3 flex flex-col gap-2 sm:hidden">
               <PWAInstallButton />
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="tv-btn-danger w-full"
+              >
+                <LogOut className="h-4 w-4 shrink-0" />
+                <span>Hivoaka</span>
+              </button>
             </div>
           </div>
         </div>
@@ -1590,7 +1697,7 @@ export default function App() {
       {toastMsg && (
         <div
           role="status"
-          className="fixed bottom-16 left-3 right-3 sm:left-auto sm:right-4 z-50 rounded-lg bg-slate-900 px-4 py-2.5 text-center sm:text-left text-xs font-medium text-white shadow-lg lg:bottom-6"
+          className="fixed bottom-16 left-2.5 right-2.5 max-w-[calc(100vw-1.25rem)] sm:left-auto sm:right-4 z-50 rounded-lg bg-slate-900 px-4 py-2.5 text-center sm:text-left text-xs font-medium text-white shadow-lg break-words lg:bottom-6"
         >
           {toastMsg}
         </div>

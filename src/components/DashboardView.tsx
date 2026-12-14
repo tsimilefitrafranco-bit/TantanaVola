@@ -159,14 +159,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div
           role="group"
           aria-label="Safidy vanim-potoana"
-          className="grid w-full grid-cols-[0.78fr_1.34fr_0.88fr] sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-1 shrink-0"
+          className="grid w-full grid-cols-[0.76fr_1.38fr_0.86fr] sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-1 shrink-0 min-w-0"
         >
           {(['daily', 'weekly', 'monthly'] as OverviewPeriod[]).map((p) => (
             <button
               key={p}
               type="button"
               onClick={() => onChangePeriod(p)}
-              className={`min-h-[40px] sm:min-h-[36px] rounded-md px-1.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-all active:scale-[0.98] whitespace-nowrap ${
+              className={`min-h-[40px] sm:min-h-[36px] min-w-0 rounded-md px-1 min-[360px]:px-1.5 sm:px-3 py-1.5 text-center text-[10.5px] min-[360px]:text-[11px] sm:text-xs font-semibold leading-tight transition-all active:scale-[0.98] sm:whitespace-nowrap ${
                 period === p
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
@@ -187,7 +187,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             <p className="text-[11px] sm:text-xs font-medium text-slate-500 leading-snug">{kpi.label}</p>
             <p
-              className={`mt-1.5 sm:mt-2 tv-kpi-value break-words ${
+              className={`mt-1.5 sm:mt-2 tv-kpi-value ${
                 kpi.emphasis === 'danger'
                   ? 'text-red-700'
                   : kpi.emphasis === 'positive'
@@ -197,22 +197,22 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             >
               {kpi.value}
             </p>
-            <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 leading-snug">{kpi.note}</p>
+            <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-slate-500 leading-snug break-words">{kpi.note}</p>
           </div>
         ))}
       </div>
 
       {/* Remaining 5 Core Metrics in Clean Ledger Grid */}
-      <div className="rounded-xl border border-slate-200 bg-white">
+      <div className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="border-b border-slate-100 px-3.5 py-3 sm:px-5 sm:py-3.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-          <h3 className="text-sm font-semibold text-slate-900">
+          <h3 className="text-sm font-semibold text-slate-900 min-w-0">
             Tondro ara-bola feno ({PERIOD_LABELS[period]})
           </h3>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+          <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 sm:flex sm:items-center min-w-0">
             <button
               type="button"
               onClick={onQuickAddIncome}
-              className="inline-flex min-h-[40px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-teal-700/30 bg-teal-50 px-3 text-xs font-semibold text-teal-800 transition-all hover:bg-teal-100 active:scale-[0.98] whitespace-nowrap"
+              className="inline-flex min-h-[40px] sm:min-h-[36px] max-w-full items-center justify-center gap-1.5 rounded-lg border border-teal-700/30 bg-teal-50 px-2.5 sm:px-3 py-1.5 text-center text-xs font-semibold leading-tight text-teal-800 transition-all hover:bg-teal-100 active:scale-[0.98]"
             >
               <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
               <span>Hampiditra vola</span>
@@ -220,7 +220,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={onQuickAddExpense}
-              className="inline-flex min-h-[40px] sm:min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-800 shadow-2xs transition-all hover:bg-slate-50 active:scale-[0.98] whitespace-nowrap"
+              className="inline-flex min-h-[40px] sm:min-h-[36px] max-w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 py-1.5 text-center text-xs font-semibold leading-tight text-slate-800 shadow-2xs transition-all hover:bg-slate-50 active:scale-[0.98]"
             >
               <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
               <span>Hanoratra fandaniana</span>
@@ -229,7 +229,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         </div>
         <div className="grid grid-cols-1 divide-y divide-slate-100 md:grid-cols-5 md:divide-x md:divide-y-0">
           {secondaryMetrics.map((m) => (
-            <div key={m.label} className="p-3.5 sm:p-4 flex flex-row items-center justify-between gap-3 md:flex-col md:items-stretch">
+            <div key={m.label} className="min-w-0 p-3.5 sm:p-4 flex flex-col items-start justify-between gap-2.5 min-[400px]:flex-row min-[400px]:items-center md:flex-col md:items-stretch">
               <div className="min-w-0">
                 <p className="text-xs text-slate-500">{m.label}</p>
                 <p className="mt-0.5 sm:mt-1 tv-kpi-sub text-slate-900">
@@ -239,7 +239,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate(m.section)}
-                className="inline-flex min-h-[38px] md:min-h-[34px] shrink-0 md:self-start items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] sm:text-xs font-semibold text-teal-800 transition-colors hover:border-teal-300 hover:bg-teal-50 active:scale-[0.98] whitespace-nowrap"
+                className="inline-flex min-h-[38px] md:min-h-[34px] max-w-full shrink-0 md:self-start items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-left text-[11px] sm:text-xs font-semibold leading-tight text-teal-800 transition-colors hover:border-teal-300 hover:bg-teal-50 active:scale-[0.98]"
               >
                 {m.actionLabel} →
               </button>
@@ -404,7 +404,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('settings')}
-              className="tv-btn-secondary min-h-[38px] px-3 py-1.5 text-teal-800 whitespace-nowrap"
+              className="tv-btn-secondary min-h-[38px] px-3 py-1.5 text-teal-800"
             >
               Handrindra fampahatsiahivana →
             </button>
@@ -426,7 +426,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('plan')}
-            className="tv-btn-secondary min-h-[40px] sm:min-h-[36px] self-start sm:self-auto text-teal-800 whitespace-nowrap"
+            className="tv-btn-secondary min-h-[40px] sm:min-h-[36px] w-full sm:w-auto self-start sm:self-auto text-teal-800"
           >
             <PiggyBank className="h-4 w-4 shrink-0" />
             <span>Hijery ny drafitra 3 volana →</span>
@@ -437,9 +437,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {advice.map((item) => (
             <div
               key={item.id}
-              className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4"
+              className="min-w-0 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 sm:p-4"
             >
-              <div className="flex items-start justify-between gap-2.5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {item.severity === 'danger' ? (
                     <AlertTriangle className="h-4 w-4 text-red-700 shrink-0" />
@@ -450,13 +450,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   ) : (
                     <CheckCircle2 className="h-4 w-4 text-sky-700 shrink-0" />
                   )}
-                  <h4 className="text-xs sm:text-sm font-semibold text-slate-900">{item.title}</h4>
+                  <h4 className="text-xs sm:text-sm font-semibold text-slate-900 break-words">{item.title}</h4>
                 </div>
                 <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums whitespace-nowrap shrink-0">
                   {item.metricText}
                 </span>
               </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-600 break-words">
                 {item.explanation}
               </p>
             </div>

@@ -81,7 +81,7 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
           <p className="mt-1.5 tv-kpi-value text-teal-800">
             {evaluation.organizationScore}%
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-500 break-words">
             Dingana vita {evaluation.mergedCompleted.length} / 13
           </p>
         </div>
@@ -90,7 +90,7 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
           <p className="mt-1.5 tv-kpi-value text-slate-900">
             {evaluation.currentSavingsRate}%
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-500 break-words">
             Fototra fanombohana: {ledger.plan.baselineSavingsRate}%
           </p>
         </div>
@@ -99,7 +99,7 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
           <p className="mt-1.5 tv-kpi-value text-slate-900">
             {evaluation.currentNonEssentialShare}%
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-500 break-words">
             Fototra fanombohana: {ledger.plan.baselineNonEssentialShare}%
           </p>
         </div>
@@ -108,7 +108,7 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
           <p className="mt-1.5 tv-kpi-value text-slate-900">
             {formatAriary(summary.availableMoney - ledger.plan.baselineAvailable)}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs text-slate-500 break-words">
             Raha oharina amin’ny {formatAriary(ledger.plan.baselineAvailable)}
           </p>
         </div>
@@ -125,7 +125,7 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
               key={block.month}
               className="tv-card flex flex-col justify-between"
             >
-              <div>
+              <div className="min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <TrendingUp className="h-4 w-4 text-teal-700 shrink-0" />
                   <span className="font-mono text-xs font-medium text-slate-500 tabular-nums">
@@ -141,11 +141,11 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
                   {block.items.map((item) => {
                     const checked = evaluation.mergedCompleted.includes(item.id);
                     return (
-                      <li key={item.id}>
+                      <li key={item.id} className="min-w-0">
                         <button
                           type="button"
                           onClick={() => onToggleChecklist(item.id)}
-                          className={`flex w-full min-h-[44px] items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors active:scale-[0.99] ${
+                          className={`flex w-full min-h-[44px] min-w-0 items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors active:scale-[0.99] ${
                             checked
                               ? 'border-teal-200 bg-teal-50/50 hover:bg-teal-50'
                               : 'border-slate-200/80 bg-slate-50/60 hover:border-teal-300 hover:bg-teal-50/30'
@@ -157,7 +157,7 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
                             <Circle className="mt-0.5 h-4 w-4 text-slate-400 shrink-0" />
                           )}
                           <span
-                            className={`text-xs sm:text-sm leading-snug ${
+                            className={`min-w-0 break-words text-xs sm:text-sm leading-snug ${
                               checked ? 'text-slate-900 font-medium' : 'text-slate-700'
                             }`}
                           >

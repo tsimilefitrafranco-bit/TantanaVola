@@ -6,7 +6,50 @@ export type AppSection =
   | 'savings'
   | 'plan'
   | 'reports'
-  | 'settings';
+  | 'settings'
+  | 'admin';
+
+export type UserRole = 'admin' | 'customer';
+export type AccountLicenseStatus = 'pending' | 'active' | 'revoked';
+
+export interface AuthenticatedUser {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  status: AccountLicenseStatus;
+  purchaseType: 'one_time';
+  hasRemoteSync: boolean;
+  activatedAt?: string;
+  lastSyncedAt?: string;
+  createdAt: string;
+}
+
+export interface AdminCustomerItem {
+  id: string;
+  email: string;
+  fullName: string;
+  role: UserRole;
+  status: AccountLicenseStatus;
+  purchaseType: 'one_time';
+  gasCustomerId: string;
+  webAppUrl: string;
+  spreadsheetId: string;
+  hasGasConfigured: boolean;
+  hasPendingResetRequest: boolean;
+  activatedAt?: string;
+  revokedAt?: string;
+  lastSyncedAt?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OfflineAuthSession {
+  user: AuthenticatedUser;
+  verifiedAt: string;
+  offlineExpiresAt: number;
+}
 
 export type OverviewPeriod = 'daily' | 'weekly' | 'monthly';
 

@@ -1,0 +1,678 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  KeyRound,
+  Lock,
+  Mail,
+  ShieldCheck,
+  UserPlus,
+  WifiOff,
+} from 'lucide-react';
+import type { AuthenticatedUser } from '../types/finance';
+import {
+  bootstrapAdminAccount,
+  loginWithEmailPassword,
+  registerCustomerRequest,
+  requestPasswordRecovery,
+  resetPasswordWithToken,
+} from '../lib/authClient';
+
+interface AuthGateProps {
+  isOnline: boolean;
+  needsAdminSetup: boolean;
+  initialResetToken?: string;
+  sessionNotice?: string | null;
+  onAuthenticated: (user: AuthenticatedUser) => Promise<void>;
+  onAdminBootstrapped: (user: AuthenticatedUser) => Promise<void>;
+}
+
+type AuthScreenMode = 'login' | 'register' | 'forgot' | 'reset';
+
+export const AuthGate: React.FC<AuthGateProps> = ({
+  isOnline,
+  needsAdminSetup,
+  initialResetToken,
+  sessionNotice,
+  onAuthenticated,
+  onAdminBootstrapped,
+}) => {
+  const [mode, setMode] = useState<AuthScreenMode>(
+    initialResetToken ? 'reset' : 'login'
+  );
+  const [email, setEmail] = useState('');
+  const [fullName, setFullName] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [resetToken, setResetToken] = useState(initialResetToken || '');
+
+  const [busy, setBusy] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(sessionNotice || null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (sessionNotice) {
+      setErrorMsg(sessionNotice);
+    }
+  }, [sessionNotice]);
+
+  useEffect(() => {
+    if (initialResetToken) {
+      setResetToken(initialResetToken);
+      setMode('reset');
+    }
+  }, [initialResetToken]);
+
+  const switchMode = (next: AuthScreenMode) => {
+    setMode(next);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setPassword('');
+    setConfirmPassword('');
+  };
+
+  const handleAdminSetupSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!email.trim() || !fullName.trim()) {
+      setErrorMsg('Ampidiro ny anarana sy ny adiresy mailaka mpitantana.');
+      return;
+    }
+    if (password.length < 8) {
+      setErrorMsg('Tokony ho tarehin-tsoratra 8 fara-fahakeliny ny teny miafina.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Tsy mitovy ny teny miafina roa nampidirinao.');
+      return;
+    }
+
+    setBusy(true);
+    const res = await bootstrapAdminAccount({
+      email: email.trim(),
+      fullName: fullName.trim(),
+      password,
+    });
+    setBusy(false);
+
+    if (!res.ok || !res.data?.user) {
+      setErrorMsg(res.messageMg || 'Tsy tontosa ny fananganana kaonty mpitantana.');
+      return;
+    }
+    await onAdminBootstrapped(res.data.user);
+  };
+
+  const handleLoginSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!isOnline) {
+      setErrorMsg(
+        'Tsy misy aterineto — Mila miditra an-tambajotra aloha ianao hanamarinana ny kaonty.'
+      );
+      return;
+    }
+    if (!email.trim() || !password) {
+      setErrorMsg('Ampidiro ny mailaka sy ny teny miafina.');
+      return;
+    }
+
+    setBusy(true);
+    const res = await loginWithEmailPassword({
+      email: email.trim(),
+      password,
+    });
+    setBusy(false);
+
+    if (!res.ok || !res.data?.user) {
+      setErrorMsg(res.messageMg || 'Tsy nahomby ny fidirana.');
+      return;
+    }
+
+    await onAuthenticated(res.data.user);
+  };
+
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!fullName.trim() || !email.trim()) {
+      setErrorMsg('Soraty ny anarana feno sy ny mailakao.');
+      return;
+    }
+    if (password.length < 8) {
+      setErrorMsg('Tokony ho tarehin-tsoratra 8 fara-fahakeliny ny teny miafina.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Tsy mitovy ny teny miafina roa nampidirinao.');
+      return;
+    }
+
+    setBusy(true);
+    const res = await registerCustomerRequest({
+      email: email.trim(),
+      fullName: fullName.trim(),
+      password,
+    });
+    setBusy(false);
+
+    if (!res.ok) {
+      setErrorMsg(res.messageMg || 'Tsy tontosa ny fangatahana kaonty.');
+      return;
+    }
+    setPassword('');
+    setConfirmPassword('');
+    setSuccessMsg(
+      res.messageMg ||
+        'Voaray ny fangatahana. Mila fankatoavana avy amin’ny mpitantana aloha vao afaka miditra.'
+    );
+  };
+
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!email.trim()) {
+      setErrorMsg('Ampidiro ny adiresy mailakao.');
+      return;
+    }
+    setBusy(true);
+    const res = await requestPasswordRecovery(email.trim());
+    setBusy(false);
+
+    if (!res.ok) {
+      setErrorMsg(res.messageMg || 'Tsy tontosa ny fangatahana.');
+      return;
+    }
+    setSuccessMsg(
+      res.messageMg ||
+        'Voaray ny fangatahana. Raha manana kaody fanavaozana avy amin’ny mpitantana na mailaka ianao dia ampidiro etsy ambany.'
+    );
+  };
+
+  const handleResetSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!resetToken.trim()) {
+      setErrorMsg('Ampidiro ny kaody fanavaozana teny miafina.');
+      return;
+    }
+    if (password.length < 8) {
+      setErrorMsg('Tokony ho tarehin-tsoratra 8 fara-fahakeliny ny teny miafina vaovao.');
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg('Tsy mitovy ny teny miafina roa nampidirinao.');
+      return;
+    }
+
+    setBusy(true);
+    const res = await resetPasswordWithToken({
+      token: resetToken.trim(),
+      newPassword: password,
+    });
+    setBusy(false);
+
+    if (!res.ok) {
+      setErrorMsg(res.messageMg || 'Tsy manan-kery na efa tapitra ny kaody fanavaozana.');
+      return;
+    }
+    setPassword('');
+    setConfirmPassword('');
+    setResetToken('');
+    setMode('login');
+    setSuccessMsg(
+      res.messageMg || 'Voaova ny teny miafinao. Afaka miditra amin’ny kaontinao ianao izao.'
+    );
+  };
+
+  return (
+    <div className="min-h-screen w-full max-w-full bg-slate-50 flex flex-col justify-center px-3 py-6 sm:px-6 sm:py-12">
+      <div className="mx-auto w-full max-w-md min-w-0">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-8 shadow-sm space-y-5">
+          {/* Header */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-slate-900">
+                TantanaVola
+              </h1>
+              <p className="text-xs text-slate-500 break-words">
+                Fitantanana vola manokana — Fidirana voaaro ho an’ny mpanjifa nahazo alalana
+              </p>
+            </div>
+          </div>
+
+          {!isOnline && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"
+            >
+              <WifiOff className="h-4 w-4 shrink-0 mt-0.5" />
+              <span className="break-words">
+                Tsy misy aterineto ankehitriny. Mila aterineto aloha ny fidirana voalohany na ny fanamarinana alalana.
+              </span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800 break-words"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          {successMsg && (
+            <div
+              role="status"
+              className="rounded-lg border border-teal-200 bg-teal-50 px-3.5 py-2.5 text-xs font-medium text-teal-900 break-words"
+            >
+              {successMsg}
+            </div>
+          )}
+
+          {needsAdminSetup ? (
+            <form onSubmit={handleAdminSetupSubmit} className="space-y-4">
+              <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-3 text-xs text-teal-900 space-y-1">
+                <p className="font-semibold">Fananganana ny kaonty mpitantana voalohany</p>
+                <p className="text-teal-800">
+                  Mbola tsy misy mpitantana ao amin’ny rafitra. Mamorona kaonty mpitantana tokana hitantanana ny mpanjifa nahazo alalana.
+                </p>
+              </div>
+
+              <div className="min-w-0">
+                <label htmlFor="setup-name" className="block text-xs font-medium text-slate-700">
+                  Anaran’ny mpitantana
+                </label>
+                <input
+                  id="setup-name"
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Anarana feno"
+                  className="tv-input"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label htmlFor="setup-email" className="block text-xs font-medium text-slate-700">
+                  Mailaka mpitantana
+                </label>
+                <input
+                  id="setup-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="mpitantana@ohatra.mg"
+                  className="tv-input"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label htmlFor="setup-pass" className="block text-xs font-medium text-slate-700">
+                  Teny miafina (8 tarehin-tsoratra farafahakeliny)
+                </label>
+                <input
+                  id="setup-pass"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="tv-input"
+                />
+              </div>
+
+              <div className="min-w-0">
+                <label htmlFor="setup-confirm" className="block text-xs font-medium text-slate-700">
+                  Hamafiso ny teny miafina
+                </label>
+                <input
+                  id="setup-confirm"
+                  type="password"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="tv-input"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="tv-btn-primary w-full text-sm"
+              >
+                <span>{busy ? 'Manangana...' : 'Hanangana ny kaonty mpitantana'}</span>
+                <ArrowRight className="h-4 w-4 shrink-0" />
+              </button>
+            </form>
+          ) : (
+            <>
+              {/* Mode Switcher Tabs for Login / Register */}
+              {(mode === 'login' || mode === 'register') && (
+                <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className={`min-h-[40px] rounded-md px-2 py-1.5 text-xs font-semibold transition-colors ${
+                      mode === 'login'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Hiditra
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('register')}
+                    className={`min-h-[40px] rounded-md px-2 py-1.5 text-xs font-semibold transition-colors ${
+                      mode === 'register'
+                        ? 'bg-white text-slate-900 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Hangataka kaonty
+                  </button>
+                </div>
+              )}
+
+              {mode === 'login' && (
+                <form onSubmit={handleLoginSubmit} className="space-y-4">
+                  <div className="min-w-0">
+                    <label htmlFor="auth-email" className="block text-xs font-medium text-slate-700">
+                      Adiresy mailaka
+                    </label>
+                    <input
+                      id="auth-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="anarana@ohatra.mg"
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700">
+                        Teny miafina
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => switchMode('forgot')}
+                        className="text-xs font-medium text-teal-800 hover:underline py-1"
+                      >
+                        Hadino ny teny miafina?
+                      </button>
+                    </div>
+                    <input
+                      id="auth-password"
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="tv-btn-primary w-full text-sm"
+                  >
+                    <span>{busy ? 'Manamarina...' : 'Hiditra ao amin’ny TantanaVola'}</span>
+                    <ArrowRight className="h-4 w-4 shrink-0" />
+                  </button>
+                </form>
+              )}
+
+              {mode === 'register' && (
+                <form onSubmit={handleRegisterSubmit} className="space-y-4">
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Ho an’ny mpanjifa efa nividy ny fampiharana: rehefa vita ny fangatahana dia mila fankatoavana avy amin’ny mpitantana aloha vao misokatra ny fidirana.
+                  </p>
+
+                  <div className="min-w-0">
+                    <label htmlFor="reg-name" className="block text-xs font-medium text-slate-700">
+                      Anarana feno
+                    </label>
+                    <input
+                      id="reg-name"
+                      type="text"
+                      required
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Ohatra: Ravo Andriamanalina"
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label htmlFor="reg-email" className="block text-xs font-medium text-slate-700">
+                      Adiresy mailaka
+                    </label>
+                    <input
+                      id="reg-email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="anarana@ohatra.mg"
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label htmlFor="reg-pass" className="block text-xs font-medium text-slate-700">
+                      Teny miafina (8 tarehin-tsoratra farafahakeliny)
+                    </label>
+                    <input
+                      id="reg-pass"
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label htmlFor="reg-confirm" className="block text-xs font-medium text-slate-700">
+                      Hamafiso ny teny miafina
+                    </label>
+                    <input
+                      id="reg-confirm"
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="tv-btn-primary w-full text-sm"
+                  >
+                    <UserPlus className="h-4 w-4 shrink-0" />
+                    <span>{busy ? 'Mandefa...' : 'Alefa ny fangatahana kaonty'}</span>
+                  </button>
+                </form>
+              )}
+
+              {mode === 'forgot' && (
+                <form onSubmit={handleForgotSubmit} className="space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 py-1"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Hiverina amin’ny fidirana</span>
+                  </button>
+
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Fanavaozana teny miafina
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      Soraty ny mailakao handefasana fangatahana fanavaozana teny miafina.
+                    </p>
+                  </div>
+
+                  <div className="min-w-0">
+                    <label htmlFor="forgot-email" className="block text-xs font-medium text-slate-700">
+                      Adiresy mailaka
+                    </label>
+                    <input
+                      id="forgot-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="anarana@ohatra.mg"
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="tv-btn-primary w-full text-sm"
+                  >
+                    <Mail className="h-4 w-4 shrink-0" />
+                    <span>{busy ? 'Mandefa...' : 'Mangataka fanavaozana teny miafina'}</span>
+                  </button>
+
+                  <div className="border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => switchMode('reset')}
+                      className="tv-btn-secondary w-full text-xs"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                      <span>Efa manana kaody fanavaozana aho</span>
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {mode === 'reset' && (
+                <form onSubmit={handleResetSubmit} className="space-y-4">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 py-1"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Hiverina amin’ny fidirana</span>
+                  </button>
+
+                  <div className="space-y-1">
+                    <h2 className="text-sm font-bold text-slate-900">
+                      Hametraka teny miafina vaovao
+                    </h2>
+                    <p className="text-xs text-slate-600">
+                      Ampidiro ny kaody fanavaozana sy ny teny miafina vaovao (8 tarehin-tsoratra farafahakeliny).
+                    </p>
+                  </div>
+
+                  <div className="min-w-0">
+                    <label htmlFor="reset-token" className="block text-xs font-medium text-slate-700">
+                      Kaody fanavaozana
+                    </label>
+                    <input
+                      id="reset-token"
+                      type="text"
+                      required
+                      value={resetToken}
+                      onChange={(e) => setResetToken(e.target.value)}
+                      placeholder="Kaody avy amin’ny rohy na mpitantana"
+                      className="tv-input font-mono text-xs"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label htmlFor="reset-pass" className="block text-xs font-medium text-slate-700">
+                      Teny miafina vaovao
+                    </label>
+                    <input
+                      id="reset-pass"
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label htmlFor="reset-confirm" className="block text-xs font-medium text-slate-700">
+                      Hamafiso ny teny miafina vaovao
+                    </label>
+                    <input
+                      id="reset-confirm"
+                      type="password"
+                      required
+                      minLength={8}
+                      autoComplete="new-password"
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      className="tv-input"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="tv-btn-primary w-full text-sm"
+                  >
+                    <KeyRound className="h-4 w-4 shrink-0" />
+                    <span>{busy ? 'Manova...' : 'Tehirizo ny teny miafina vaovao'}</span>
+                  </button>
+                </form>
+              )}
+            </>
+          )}
+
+          <div className="flex items-start gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
+            <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">
+              Voaaro eo amin’ny lohamilina ny fanamarinana alalana, ary mitokana tanteraka ny angona sy ny Google Sheets ho an’ny mpanjifa tsirairay.
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

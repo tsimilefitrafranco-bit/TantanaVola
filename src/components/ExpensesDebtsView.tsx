@@ -334,12 +334,12 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:shrink-0">
-          <div className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:shrink-0 min-w-0">
+          <div className="grid w-full grid-cols-1 min-[340px]:grid-cols-2 sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-1 min-w-0">
             <button
               type="button"
               onClick={() => setActiveTab('expenses')}
-              className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2.5 py-1.5 text-center text-xs font-medium leading-tight transition-colors ${
                 activeTab === 'expenses'
                   ? 'bg-white text-slate-900 shadow-xs font-semibold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -350,7 +350,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
             <button
               type="button"
               onClick={() => setActiveTab('debts')}
-              className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2.5 py-1.5 text-center text-xs font-medium leading-tight transition-colors ${
                 activeTab === 'debts'
                   ? 'bg-white text-slate-900 shadow-xs font-semibold'
                   : 'text-slate-600 hover:text-slate-900'
@@ -363,7 +363,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
             <button
               type="button"
               onClick={openNewExpense}
-              className="tv-btn-primary w-full sm:w-auto whitespace-nowrap"
+              className="tv-btn-primary w-full sm:w-auto"
             >
               <Plus className="h-4 w-4 shrink-0" />
               <span>Hanoratra fandaniana</span>
@@ -372,7 +372,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
             <button
               type="button"
               onClick={openNewDebt}
-              className="tv-btn-primary w-full sm:w-auto whitespace-nowrap"
+              className="tv-btn-primary w-full sm:w-auto"
             >
               <Plus className="h-4 w-4 shrink-0" />
               <span>Hanoratra trosa</span>
@@ -397,7 +397,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                 </p>
               )}
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-4">
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-name" className="block text-xs font-medium text-slate-700">
                     Anaran’ny fandaniana
                   </label>
@@ -410,7 +410,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-cat" className="block text-xs font-medium text-slate-700">
                     Sokajy lehibe
                   </label>
@@ -432,7 +432,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     ))}
                   </select>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-subcat" className="block text-xs font-medium text-slate-700">
                     Zana-tsokajy
                   </label>
@@ -464,7 +464,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4 sm:gap-4">
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-planned" className="block text-xs font-medium text-slate-700">
                     Vola nomanina (Ar)
                   </label>
@@ -479,7 +479,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input font-mono"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-paid" className="block text-xs font-medium text-slate-700">
                     Vola efa tena naloa (Ar)
                   </label>
@@ -493,7 +493,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input font-mono"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-due" className="block text-xs font-medium text-slate-700">
                     Daty farany tokony handoavana
                   </label>
@@ -505,7 +505,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-acc" className="block text-xs font-medium text-slate-700">
                     Kaonty handoavana
                   </label>
@@ -525,7 +525,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4 sm:gap-4">
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-prio" className="block text-xs font-medium text-slate-700">
                     Laharam-pahamehana
                   </label>
@@ -542,7 +542,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     ))}
                   </select>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-obl" className="block text-xs font-medium text-slate-700">
                     Karazan’adidy
                   </label>
@@ -559,7 +559,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     ))}
                   </select>
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="exp-freq" className="block text-xs font-medium text-slate-700">
                     Fiverimberenana
                   </label>
@@ -577,7 +577,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                   </select>
                 </div>
                 {expFrequency === 'custom' && (
-                  <div>
+                  <div className="min-w-0">
                     <label
                       htmlFor="exp-custom-days"
                       className="block text-xs font-medium text-slate-700"
@@ -596,7 +596,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                 )}
               </div>
 
-              <div>
+              <div className="min-w-0">
                 <label htmlFor="exp-notes" className="block text-xs font-medium text-slate-700">
                   Fanamarihana (tsy voatery)
                 </label>
@@ -609,17 +609,17 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-1">
+              <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex sm:justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowExpForm(false)}
-                  className="tv-btn-secondary"
+                  className="tv-btn-secondary w-full sm:w-auto"
                 >
                   Ajanony
                 </button>
                 <button
                   type="submit"
-                  className="tv-btn-primary"
+                  className="tv-btn-primary w-full sm:w-auto"
                 >
                   Tehirizo ny fandaniana
                 </button>
@@ -651,7 +651,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-4">
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="pay-exp-amt" className="block text-xs font-medium text-slate-700">
                     Vola aloa izao (Ar)
                   </label>
@@ -665,7 +665,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input font-mono"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="pay-exp-date" className="block text-xs font-medium text-slate-700">
                     Daty nandoavana
                   </label>
@@ -677,7 +677,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="pay-exp-acc" className="block text-xs font-medium text-slate-700">
                     Kaonty nandoavana
                   </label>
@@ -695,17 +695,17 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-1">
+              <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex sm:justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setPayingExp(null)}
-                  className="tv-btn-secondary"
+                  className="tv-btn-secondary w-full sm:w-auto"
                 >
                   Ajanony
                 </button>
                 <button
                   type="submit"
-                  className="tv-btn-primary"
+                  className="tv-btn-primary w-full sm:w-auto"
                 >
                   Hanatanteraka fandoavana
                 </button>
@@ -714,9 +714,9 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
           )}
 
           {/* Expense Filters & List */}
-          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <div className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white overflow-hidden">
             <div className="flex flex-col gap-2.5 border-b border-slate-100 p-3.5 sm:p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-col gap-2.5 w-full sm:flex-row sm:items-center sm:w-auto">
+              <div className="flex flex-col gap-2.5 w-full min-w-0 sm:flex-row sm:items-center sm:w-auto">
                 <label htmlFor="exp-cat-filter" className="sr-only">
                   Sivana sokajy
                 </label>
@@ -724,7 +724,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                   id="exp-cat-filter"
                   value={catFilter}
                   onChange={(e) => setCatFilter(e.target.value as 'all' | ExpenseCategory)}
-                  className="w-full sm:w-auto min-h-[42px] sm:min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-800 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+                  className="w-full min-w-0 max-w-full sm:w-auto min-h-[42px] sm:min-h-[38px] rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 text-xs font-medium text-slate-800 focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
                 >
                   <option value="all">Sokajy rehetra</option>
                   {Object.entries(EXPENSE_CATEGORY_LABELS).map(([k, label]) => (
@@ -734,7 +734,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                   ))}
                 </select>
 
-                <div className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-1">
+                <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-1 min-w-0">
                   {(
                     [
                       ['all', 'Rehetra'],
@@ -746,7 +746,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                       key={k}
                       type="button"
                       onClick={() => setStatusFilter(k)}
-                      className={`min-h-[36px] sm:min-h-[32px] rounded-md px-2 py-1 text-[11px] sm:text-xs font-medium whitespace-nowrap truncate transition-colors ${
+                      className={`min-h-[36px] sm:min-h-[32px] flex-1 sm:flex-initial min-w-fit rounded-md px-2.5 py-1 text-center text-[11px] sm:text-xs font-medium leading-tight transition-colors ${
                         statusFilter === k
                           ? 'bg-white text-slate-900 shadow-xs font-semibold'
                           : 'text-slate-600 hover:text-slate-900'
@@ -870,7 +870,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                 </p>
               )}
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-4">
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="debt-name" className="block text-xs font-medium text-slate-700">
                     Anaran’ny tompon-trosa
                   </label>
@@ -882,7 +882,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="debt-phone" className="block text-xs font-medium text-slate-700">
                     Laharan-tariby (tsy voatery)
                   </label>
@@ -894,7 +894,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="debt-amt" className="block text-xs font-medium text-slate-700">
                     Trosa voalohany (Ar)
                   </label>
@@ -910,7 +910,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-4">
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="debt-reason" className="block text-xs font-medium text-slate-700">
                     Antony
                   </label>
@@ -922,7 +922,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="debt-created" className="block text-xs font-medium text-slate-700">
                     Daty nisian’ny trosa
                   </label>
@@ -934,7 +934,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="debt-due" className="block text-xs font-medium text-slate-700">
                     Daty farany famerenana
                   </label>
@@ -947,17 +947,17 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 sm:flex sm:justify-end gap-2 pt-1">
+              <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex sm:justify-end gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setShowDebtForm(false)}
-                  className="tv-btn-secondary"
+                  className="tv-btn-secondary w-full sm:w-auto"
                 >
                   Ajanony
                 </button>
                 <button
                   type="submit"
-                  className="tv-btn-primary"
+                  className="tv-btn-primary w-full sm:w-auto"
                 >
                   Tehirizo ny trosa
                 </button>
@@ -979,7 +979,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                 </p>
               )}
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3 sm:gap-4">
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="dp-amt" className="block text-xs font-medium text-slate-700">
                     Vola aloa (Ar)
                   </label>
@@ -993,7 +993,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input font-mono"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="dp-date" className="block text-xs font-medium text-slate-700">
                     Daty
                   </label>
@@ -1005,7 +1005,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     className="tv-input"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label htmlFor="dp-acc" className="block text-xs font-medium text-slate-700">
                     Kaonty nandoavana
                   </label>
@@ -1031,19 +1031,19 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                     onChange={(e) => setRecordAsExpense(e.target.checked)}
                     className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 shrink-0"
                   />
-                  <span>Esory avy hatrany amin’ny vola ananana ao amin’ny kaonty</span>
+                  <span className="leading-snug">Esory avy hatrany amin’ny vola ananana ao amin’ny kaonty</span>
                 </label>
-                <div className="grid grid-cols-2 sm:flex gap-2">
+                <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex gap-2">
                   <button
                     type="button"
                     onClick={() => setRepayingDebt(null)}
-                    className="tv-btn-secondary"
+                    className="tv-btn-secondary w-full sm:w-auto"
                   >
                     Ajanony
                   </button>
                   <button
                     type="submit"
-                    className="tv-btn-primary"
+                    className="tv-btn-primary w-full sm:w-auto"
                   >
                     Hanatanteraka fandoavana
                   </button>

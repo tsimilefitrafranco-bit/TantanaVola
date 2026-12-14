@@ -251,7 +251,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
             Kaonty manokana, vola fototra nanombohana, famindrana anaty kaonty, ary ny loharanom-bola rehetra.
           </p>
         </div>
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center shrink-0">
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center shrink-0 min-w-0">
           <button
             type="button"
             onClick={() => {
@@ -261,23 +261,23 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
               setShowTransferForm((v) => !v);
             }}
             disabled={accounts.length < 2}
-            className="tv-btn-secondary whitespace-nowrap"
+            className="tv-btn-secondary"
           >
             <ArrowLeftRight className="h-4 w-4 shrink-0" />
-            <span className="truncate">Famindrana kaonty</span>
+            <span>Famindrana kaonty</span>
           </button>
           <button
             type="button"
             onClick={openNewAccount}
-            className="tv-btn-secondary whitespace-nowrap"
+            className="tv-btn-secondary"
           >
             <Wallet className="h-4 w-4 shrink-0" />
-            <span className="truncate">Hanampy kaonty</span>
+            <span>Hanampy kaonty</span>
           </button>
           <button
             type="button"
             onClick={openNewIncome}
-            className="tv-btn-primary col-span-2 sm:col-span-1 whitespace-nowrap"
+            className="tv-btn-primary min-[360px]:col-span-2 sm:col-span-1"
           >
             <Plus className="h-4 w-4 shrink-0" />
             <span>Hampiditra vola</span>
@@ -358,7 +358,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
             </p>
           )}
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="acc-name" className="block text-xs font-medium text-slate-700">
                 Anaran’ny kaonty
               </label>
@@ -371,7 +371,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="acc-type" className="block text-xs font-medium text-slate-700">
                 Karazana kaonty
               </label>
@@ -388,7 +388,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="acc-init" className="block text-xs font-medium text-slate-700">
                 Vola fototra nanombohana (Ar)
               </label>
@@ -403,7 +403,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
               />
             </div>
           </div>
-          <div>
+          <div className="min-w-0">
             <label htmlFor="acc-notes" className="block text-xs font-medium text-slate-700">
               Fanamarihana (tsy voatery)
             </label>
@@ -416,7 +416,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
               className="tv-input"
             />
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex sm:justify-end">
             <button
               type="button"
               onClick={() => setShowAccountForm(false)}
@@ -454,7 +454,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
             </p>
           )}
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-4">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="tr-from" className="block text-xs font-medium text-slate-700">
                 Avy ao amin’ny kaonty
               </label>
@@ -471,7 +471,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="tr-to" className="block text-xs font-medium text-slate-700">
                 Mankany amin’ny kaonty
               </label>
@@ -488,7 +488,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="tr-amount" className="block text-xs font-medium text-slate-700">
                 Vola afindra (Ar)
               </label>
@@ -503,7 +503,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 className="tv-input font-mono"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="tr-date" className="block text-xs font-medium text-slate-700">
                 Daty
               </label>
@@ -516,7 +516,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex sm:justify-end">
             <button
               type="button"
               onClick={() => setShowTransferForm(false)}
@@ -549,7 +549,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
             </p>
           )}
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="inc-title" className="block text-xs font-medium text-slate-700">
                 Antony na lohateny
               </label>
@@ -562,7 +562,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="inc-source" className="block text-xs font-medium text-slate-700">
                 Loharanom-bola
               </label>
@@ -579,7 +579,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="inc-amount" className="block text-xs font-medium text-slate-700">
                 Vola (Ar)
               </label>
@@ -597,7 +597,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="inc-status" className="block text-xs font-medium text-slate-700">
                 Sata fandraisana
               </label>
@@ -611,7 +611,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 <option value="expected">Mbola andrasana (tsy mbola azo)</option>
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="inc-date" className="block text-xs font-medium text-slate-700">
                 Daty nahazoana na andrasana
               </label>
@@ -623,7 +623,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="inc-account" className="block text-xs font-medium text-slate-700">
                 Fomba na kaonty nandraisana
               </label>
@@ -642,7 +642,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
             </div>
           </div>
 
-          <div>
+          <div className="min-w-0">
             <label htmlFor="inc-notes" className="block text-xs font-medium text-slate-700">
               Fanamarihana fanampiny (tsy voatery)
             </label>
@@ -656,7 +656,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex sm:justify-end">
             <button
               type="button"
               onClick={() => setShowIncomeForm(false)}
@@ -675,9 +675,9 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
       )}
 
       {/* Income History Table & Filters */}
-      <div className="rounded-xl border border-slate-200 bg-white">
+      <div className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-slate-100 p-3.5 sm:p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div className="grid w-full grid-cols-3 sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+          <div className="flex flex-wrap sm:inline-flex w-full sm:w-auto items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 min-w-0">
             {(
               [
                 ['all', 'Rehetra'],
@@ -689,7 +689,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                 key={k}
                 type="button"
                 onClick={() => setStatusFilter(k)}
-                className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap ${
+                className={`min-h-[38px] sm:min-h-[34px] flex-1 sm:flex-initial min-w-fit rounded-md px-2.5 sm:px-3 py-1 text-center text-[11px] sm:text-xs font-semibold leading-tight transition-all ${
                   statusFilter === k
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -700,7 +700,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
             ))}
           </div>
 
-          <div className="w-full sm:w-64">
+          <div className="w-full sm:w-64 min-w-0">
             <label htmlFor="income-search" className="sr-only">
               Hikaroka vola miditra
             </label>
@@ -710,7 +710,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Hikaroka loharanom-bola..."
-              className="w-full min-h-[42px] sm:min-h-[38px] rounded-lg border border-slate-300 px-3 text-xs focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
+              className="w-full min-w-0 max-w-full min-h-[42px] sm:min-h-[38px] rounded-lg border border-slate-300 px-3 text-xs focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15"
             />
           </div>
         </div>
@@ -734,7 +734,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                   className="flex flex-col gap-2.5 px-3.5 py-3.5 sm:px-5 sm:py-4 sm:flex-row sm:items-center sm:justify-between hover:bg-slate-50/70"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       {inc.status === 'received' ? (
                         <CheckCircle2 className="h-4 w-4 text-teal-700 shrink-0" />
                       ) : (
@@ -744,16 +744,16 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
                         {inc.title}
                       </p>
                     </div>
-                    <p className="mt-1 text-xs text-slate-500">
+                    <p className="mt-1 text-xs text-slate-500 break-words">
                       {INCOME_SOURCE_LABELS[inc.source]} · {accName} ·{' '}
                       {formatDateMg(inc.date)} · {INCOME_STATUS_LABELS[inc.status]}
                     </p>
                     {inc.notes && (
-                      <p className="mt-1 text-xs text-slate-500">{inc.notes}</p>
+                      <p className="mt-1 text-xs text-slate-500 break-words">{inc.notes}</p>
                     )}
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 sm:justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 sm:justify-end">
                     <span
                       className={`font-mono text-sm font-semibold tabular-nums whitespace-nowrap ${
                         inc.status === 'received' ? 'text-teal-800' : 'text-amber-800'

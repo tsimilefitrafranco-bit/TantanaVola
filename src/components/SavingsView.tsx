@@ -189,7 +189,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
         <button
           type="button"
           onClick={openNewGoal}
-          className="tv-btn-primary w-full sm:w-auto whitespace-nowrap shrink-0"
+          className="tv-btn-primary w-full sm:w-auto shrink-0"
         >
           <Plus className="h-4 w-4 shrink-0" />
           <span>Hamorona tanjona tahiry</span>
@@ -197,19 +197,19 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
       </div>
 
       <div className="grid grid-cols-1 gap-2.5 sm:gap-4 sm:grid-cols-3">
-        <div className="tv-kpi-card flex items-center justify-between sm:block">
+        <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
           <p className="text-xs text-slate-500">Totalin’ny tahiry voaangona</p>
           <p className="sm:mt-1.5 tv-kpi-sub text-teal-800">
             {formatAriary(totals.saved)}
           </p>
         </div>
-        <div className="tv-kpi-card flex items-center justify-between sm:block">
+        <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
           <p className="text-xs text-slate-500">Fitambaran’ny tanjona rehetra</p>
           <p className="sm:mt-1.5 tv-kpi-sub text-slate-900">
             {formatAriary(totals.target)}
           </p>
         </div>
-        <div className="tv-kpi-card flex items-center justify-between sm:block">
+        <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
           <p className="text-xs text-slate-500">Vola mbola tsy feno</p>
           <p className="sm:mt-1.5 tv-kpi-sub text-slate-900">
             {formatAriary(totals.remaining)}
@@ -231,7 +231,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
             </p>
           )}
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="sav-title" className="block text-xs font-medium text-slate-700">
                 Lohateny
               </label>
@@ -244,7 +244,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="sav-cat" className="block text-xs font-medium text-slate-700">
                 Sokajy tahiry
               </label>
@@ -261,7 +261,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="sav-target" className="block text-xs font-medium text-slate-700">
                 Vola kendrena (Ar)
               </label>
@@ -277,7 +277,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="sav-date" className="block text-xs font-medium text-slate-700">
                 Daty kendrena hahavitana
               </label>
@@ -289,7 +289,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="sav-acc" className="block text-xs font-medium text-slate-700">
                 Kaonty iavian’ny vola mahazatra
               </label>
@@ -306,7 +306,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="sav-notes" className="block text-xs font-medium text-slate-700">
                 Fanamarihana (tsy voatery)
               </label>
@@ -319,7 +319,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex sm:justify-end">
             <button
               type="button"
               onClick={() => setShowGoalForm(false)}
@@ -352,7 +352,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
             </p>
           )}
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-4">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="stx-amt" className="block text-xs font-medium text-slate-700">
                 Vola (Ar)
               </label>
@@ -366,7 +366,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                 className="tv-input font-mono"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="stx-date" className="block text-xs font-medium text-slate-700">
                 Daty
               </label>
@@ -378,7 +378,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="stx-acc" className="block text-xs font-medium text-slate-700">
                 Kaonty mifandraika
               </label>
@@ -395,7 +395,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                 ))}
               </select>
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="stx-reason" className="block text-xs font-medium text-slate-700">
                 Antony {txTarget.type === 'withdraw' ? '(tsy maintsy)' : '(tsy voatery)'}
               </label>
@@ -408,7 +408,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
               />
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex sm:justify-end">
             <button
               type="button"
               onClick={() => setTxTarget(null)}
@@ -499,7 +499,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center border-t border-slate-100 pt-3">
+              <div className="grid grid-cols-1 min-[340px]:grid-cols-2 gap-2 sm:flex sm:items-center border-t border-slate-100 pt-3">
                 <button
                   type="button"
                   onClick={() => {
@@ -510,7 +510,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                     setTxReason('');
                     setTxError(null);
                   }}
-                  className="tv-btn-primary min-h-[40px] sm:min-h-[36px] px-3 whitespace-nowrap"
+                  className="tv-btn-primary min-h-[40px] sm:min-h-[36px] px-3"
                 >
                   <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
                   <span>Hanangona vola</span>
@@ -526,7 +526,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                     setTxError(null);
                   }}
                   disabled={stats.saved <= 0}
-                  className="tv-btn-secondary min-h-[40px] sm:min-h-[36px] px-3 whitespace-nowrap"
+                  className="tv-btn-secondary min-h-[40px] sm:min-h-[36px] px-3"
                 >
                   <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
                   <span>Haka tahiry</span>

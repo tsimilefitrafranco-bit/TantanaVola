@@ -1,5 +1,4 @@
-import type { CustomerConfig, LedgerData, SyncOperation } from '../types/finance';
-import { isWebAppUrlValid } from './security';
+import type { LedgerData, SyncOperation } from '../types/finance';
 
 export interface GasApiResponse<T = unknown> {
   ok: boolean;
@@ -8,42 +7,28 @@ export interface GasApiResponse<T = unknown> {
   messageMg?: string;
   serverVersion?: string;
   timestamp?: string;
+  authRevoked?: boolean;
 }
 
-async function callGasEndpoint<T>(
-  webAppUrl: string,
-  body: Record<string, unknown>
+async function callProtectedSyncEndpoint<T>(
+  endpoint: '/api/sync/ping' | '/api/sync/pull' | '/api/sync/batch',
+  body: Record<string, unknown> = {}
 ): Promise<GasApiResponse<T>> {
-  if (!isWebAppUrlValid(webAppUrl)) {
-    return {
-      ok: false,
-      errorCode: 'INVALID_URL',
-      messageMg: 'Tsy marina ny adiresin’ny lohamilina Google Apps Script.',
-    };
-  }
-
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timeoutId = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), 20000) : null;
 
   try {
-    const response = await fetch(webAppUrl, {
+    const response = await fetch(endpoint, {
       method: 'POST',
+      credentials: 'include',
       headers: {
-        // text/plain avoids CORS preflight issues on script.google.com Web Apps
-        'Content-Type': 'text/plain;charset=utf-8',
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'TantanaVola-App',
       },
       body: JSON.stringify(body),
       signal: controller?.signal,
     });
     if (timeoutId) clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        errorCode: `HTTP_${response.status}`,
-        messageMg: 'Tsy nahazo valiny avy amin’ny lohamilina Google Sheets.',
-      };
-    }
 
     const rawText = await response.text();
     let parsed: GasApiResponse<T> | null = null;
@@ -52,9 +37,19 @@ async function callGasEndpoint<T>(
     } catch {
       return {
         ok: false,
-        errorCode: 'INVALID_RESPONSE',
+        errorCode: `HTTP_${response.status}`,
+        messageMg: 'Tsy nahazo valiny ara-dalàna avy amin’ny lohamilina.',
+      };
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      return {
+        ok: false,
+        authRevoked: true,
+        errorCode: parsed?.errorCode || 'UNAUTHORIZED',
         messageMg:
-          'Tsy ara-dalàna ny valiny avy amin’ny lohamilina — hamarino fa navoaka ho azon’ny fampiharana ampiasaina ny Google Apps Script.',
+          parsed?.messageMg ||
+          'Tapitra na voasakana ny fahazoan-dalana amin’ny kaontinao.',
       };
     }
 
@@ -66,9 +61,8 @@ async function callGasEndpoint<T>(
       };
     }
     return parsed;
-  } catch (err) {
+  } catch {
     if (timeoutId) clearTimeout(timeoutId);
-    console.warn('GAS API connection error:', err);
     return {
       ok: false,
       errorCode: 'NETWORK_ERROR',
@@ -78,54 +72,17 @@ async function callGasEndpoint<T>(
   }
 }
 
-export async function pingGasBackend(
-  config: CustomerConfig
-): Promise<GasApiResponse<{ customerId: string; backendVersion: string }>> {
-  return callGasEndpoint(config.webAppUrl, {
-    action: 'ping',
-    customerId: config.customerId,
-  });
+export async function pingGasBackend(): Promise<
+  GasApiResponse<{ customerId: string; backendVersion: string }>
+> {
+  return callProtectedSyncEndpoint('/api/sync/ping');
 }
 
-export async function initGasDatabase(
-  config: CustomerConfig,
-  pinHash: string,
-  pinSalt: string
-): Promise<GasApiResponse<{ initialized: boolean; spreadsheetUrl?: string }>> {
-  return callGasEndpoint(config.webAppUrl, {
-    action: 'initDatabase',
-    customerId: config.customerId,
-    customerName: config.customerName,
-    pinHash,
-    pinSalt,
-  });
-}
-
-export async function authenticateGasSession(
-  config: CustomerConfig,
-  pinHash: string
-): Promise<GasApiResponse<{ sessionToken: string; expiresAt: string }>> {
-  return callGasEndpoint(config.webAppUrl, {
-    action: 'authenticate',
-    customerId: config.customerId,
-    pinHash,
-  });
-}
-
-export async function pullGasLedger(
-  config: CustomerConfig,
-  sessionToken: string
-): Promise<GasApiResponse<{ ledger: LedgerData }>> {
-  return callGasEndpoint(config.webAppUrl, {
-    action: 'pullAll',
-    customerId: config.customerId,
-    sessionToken,
-  });
+export async function pullGasLedger(): Promise<GasApiResponse<{ ledger: LedgerData | null }>> {
+  return callProtectedSyncEndpoint('/api/sync/pull');
 }
 
 export async function pushSyncBatchToGas(
-  config: CustomerConfig,
-  sessionToken: string,
   operations: SyncOperation[],
   snapshotLedger: LedgerData
 ): Promise<
@@ -136,10 +93,7 @@ export async function pushSyncBatchToGas(
     serverVersion: string;
   }>
 > {
-  return callGasEndpoint(config.webAppUrl, {
-    action: 'syncBatch',
-    customerId: config.customerId,
-    sessionToken,
+  return callProtectedSyncEndpoint('/api/sync/batch', {
     operations,
     snapshotLedger,
   });

@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  computeNextLoginRateLimit,
+  hashGasPinCompat,
+  hashPasswordScrypt,
+  isStrictGasWebAppUrl,
+  sanitizePublicUser,
+  signSessionToken,
+  verifyPasswordScrypt,
+  verifySessionToken,
+  type ServerUserRecord,
+} from './authCore.ts';
+
+test('scrypt password hashing never stores plaintext and validates with timing-safe equality', () => {
+  const secretPass = 'TantanaVola#2026!';
+  const { hash, salt } = hashPasswordScrypt(secretPass);
+  assert.notEqual(hash, secretPass);
+  assert.ok(hash.length >= 64);
+  assert.ok(salt.length >= 16);
+  assert.equal(verifyPasswordScrypt(secretPass, salt, hash), true);
+  assert.equal(verifyPasswordScrypt('diso-teny-miafina', salt, hash), false);
+});
+
+test('signed session token validates integrity, expiration, and rejects tampering', () => {
+  const secret = 'test-signing-secret-0123456789abcdef';
+  const now = 1_700_000_000_000;
+  const token = signSessionToken({ sub: 'usr_1', tv: 2, role: 'customer' }, secret, 60_000, now);
+
+  const verified = verifySessionToken(token, secret, now + 10_000);
+  assert.ok(verified);
+  assert.equal(verified?.sub, 'usr_1');
+  assert.equal(verified?.tv, 2);
+
+  // Tamper payload
+  const [body, sig] = token.split('.');
+  const fakePayload = Buffer.from(
+    JSON.stringify({ sub: 'usr_1', tv: 2, role: 'admin', iat: now, exp: now + 60_000 })
+  ).toString('base64url');
+  assert.equal(verifySessionToken(`${fakePayload}.${sig}`, secret, now + 10_000), null);
+  assert.equal(verifySessionToken(`${body}.invalidsig`, secret, now + 10_000), null);
+
+  // Expired
+  assert.equal(verifySessionToken(token, secret, now + 65_000), null);
+});
+
+test('SSRF protection permits only HTTPS Google Apps Script domains and rejects local/private/arbitrary hosts', () => {
+  assert.equal(
+    isStrictGasWebAppUrl('https://script.google.com/macros/s/AKfycbzDemoScriptId/exec'),
+    true
+  );
+  assert.equal(
+    isStrictGasWebAppUrl('https://script.googleusercontent.com/macros/echo?user_content_key=abc'),
+    true
+  );
+
+  // Reject unsafe schemes, loopback, metadata IPs, private LANs, and third-party hosts
+  for (const bad of [
+    'http://script.google.com/macros/s/abc/exec',
+    'https://localhost:3000/api/auth/me',
+    'https://127.0.0.1/admin',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://10.0.0.1/internal',
+    'https://192.168.1.50/router',
+    'https://evil.example.com/steal',
+    'https://user:pass@script.google.com/macros/s/abc/exec',
+  ]) {
+    assert.equal(isStrictGasWebAppUrl(bad), false, `Expected false for ${bad}`);
+  }
+});
+
+test('sanitizePublicUser strips hashes, salts, and private Google Apps Script bindings', () => {
+  const internalUser: ServerUserRecord = {
+    id: 'usr_cust_a',
+    email: 'a@example.com',
+    fullName: 'Mpanjifa A',
+    role: 'customer',
+    status: 'active',
+    purchaseType: 'one_time',
+    passwordHash: 'secret_hash_hex',
+    passwordSalt: 'secret_salt_hex',
+    gasCustomerId: 'cust_a_slug',
+    webAppUrl: 'https://script.google.com/macros/s/SECRET_DEPLOYMENT_URL/exec',
+    spreadsheetId: '1AbcPrivateSpreadsheetId',
+    gasPinHash: 'secret_gas_pin_hash',
+    gasPinSalt: 'secret_gas_pin_salt',
+    tokenVersion: 3,
+    failedLoginAttempts: 0,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  };
+
+  const dto = sanitizePublicUser(internalUser) as unknown as Record<string, unknown>;
+  assert.equal(dto.hasRemoteSync, true);
+  assert.equal(dto.passwordHash, undefined);
+  assert.equal(dto.passwordSalt, undefined);
+  assert.equal(dto.webAppUrl, undefined);
+  assert.equal(dto.spreadsheetId, undefined);
+  assert.equal(dto.gasPinHash, undefined);
+  assert.equal(dto.gasPinSalt, undefined);
+  assert.equal(dto.gasCustomerId, undefined);
+});
+
+test('login rate limit locks after 5 consecutive failures and gas PIN hash matches 1000-round digest', () => {
+  let state: { failedLoginAttempts: number; lockedUntil?: number } = { failedLoginAttempts: 0 };
+  for (let i = 0; i < 4; i++) {
+    state = computeNextLoginRateLimit(state.failedLoginAttempts, state.lockedUntil, 1000);
+    assert.equal(state.lockedUntil, undefined);
+  }
+  state = computeNextLoginRateLimit(state.failedLoginAttempts, state.lockedUntil, 1000);
+  assert.equal(state.failedLoginAttempts, 5);
+  assert.ok(typeof state.lockedUntil === 'number' && state.lockedUntil > 1000);
+
+  const gasHash = hashGasPinCompat('pin-secret', 'salt-1');
+  assert.equal(gasHash.length, 64);
+  assert.equal(gasHash, hashGasPinCompat('pin-secret', 'salt-1'));
+});

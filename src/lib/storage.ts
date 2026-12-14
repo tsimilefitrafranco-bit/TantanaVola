@@ -201,3 +201,59 @@ export async function enqueueSyncOperation(
 ): Promise<SyncOperation[]> {
   return enqueueSyncOperations(customerId, [op]);
 }
+
+const OFFLINE_AUTH_META_KEY = 'offlineAuthSession';
+export const OFFLINE_AUTH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days max without online revalidation
+
+async function idbDelete(storeName: string, key: string): Promise<void> {
+  if (!hasIndexedDb()) {
+    delete MEMORY_FALLBACK[`${storeName}:${key}`];
+    try {
+      localStorage.removeItem(`${DB_NAME}:${storeName}:${key}`);
+    } catch {
+      // Ignore storage errors
+    }
+    return;
+  }
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
+    const req = store.delete(key);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function saveOfflineAuthSession(
+  user: import('../types/finance').AuthenticatedUser
+): Promise<void> {
+  const now = Date.now();
+  const payload: import('../types/finance').OfflineAuthSession = {
+    user,
+    verifiedAt: new Date(now).toISOString(),
+    offlineExpiresAt: now + OFFLINE_AUTH_MAX_AGE_MS,
+  };
+  await idbPut(STORE_META, { key: OFFLINE_AUTH_META_KEY, value: payload }, OFFLINE_AUTH_META_KEY);
+}
+
+export async function loadOfflineAuthSession(
+  nowMs: number = Date.now()
+): Promise<import('../types/finance').OfflineAuthSession | null> {
+  const row = await idbGet<{
+    key: string;
+    value: import('../types/finance').OfflineAuthSession;
+  }>(STORE_META, OFFLINE_AUTH_META_KEY);
+  const session = row?.value;
+  if (!session || !session.user || !session.user.id) return null;
+  if (session.user.status !== 'active') return null;
+  if (typeof session.offlineExpiresAt !== 'number' || session.offlineExpiresAt <= nowMs) {
+    return null;
+  }
+  return session;
+}
+
+export async function clearOfflineAuthSession(): Promise<void> {
+  await idbDelete(STORE_META, OFFLINE_AUTH_META_KEY);
+}
+

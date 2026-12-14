@@ -198,7 +198,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
         <button
           type="button"
           onClick={openNew}
-          className="tv-btn-primary w-full sm:w-auto whitespace-nowrap shrink-0"
+          className="tv-btn-primary w-full sm:w-auto shrink-0"
         >
           <Plus className="h-4 w-4 shrink-0" />
           <span>Hanoratra trosa horaisina</span>
@@ -207,19 +207,19 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
 
       {/* Summary Strip */}
       <div className="grid grid-cols-1 gap-2.5 sm:gap-4 sm:grid-cols-3">
-        <div className="tv-kpi-card flex items-center justify-between sm:block">
+        <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
           <p className="text-xs text-slate-500">Totalin’ny mbola horaisina</p>
           <p className="sm:mt-1.5 tv-kpi-sub text-teal-800">
             {formatAriary(totals.totalRemaining)}
           </p>
         </div>
-        <div className="tv-kpi-card flex items-center justify-between sm:block">
+        <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
           <p className="text-xs text-slate-500">Efa tafaverina hatreto</p>
           <p className="sm:mt-1.5 tv-kpi-sub text-slate-900">
             {formatAriary(totals.totalRepaid)}
           </p>
         </div>
-        <div className="tv-kpi-card flex items-center justify-between sm:block">
+        <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
           <p className="text-xs text-slate-500">Tara fiverenana</p>
           <p
             className={`sm:mt-1.5 tv-kpi-sub ${
@@ -245,7 +245,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
             </p>
           )}
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rec-name" className="block text-xs font-medium text-slate-700">
                 Anarana feno
               </label>
@@ -258,7 +258,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rec-phone" className="block text-xs font-medium text-slate-700">
                 Laharan-tariby (tsy voatery)
               </label>
@@ -271,7 +271,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rec-amount" className="block text-xs font-medium text-slate-700">
                 Vola tokony haverina (Ar)
               </label>
@@ -289,7 +289,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rec-reason" className="block text-xs font-medium text-slate-700">
                 Antony
               </label>
@@ -302,7 +302,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rec-created" className="block text-xs font-medium text-slate-700">
                 Daty nanomezana
               </label>
@@ -314,7 +314,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rec-expected" className="block text-xs font-medium text-slate-700">
                 Daty andrasana famerenana
               </label>
@@ -328,7 +328,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+          <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex sm:justify-end">
             <button
               type="button"
               onClick={() => setShowForm(false)}
@@ -371,7 +371,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                   String(roundMoney(repayTarget.originalAmount - repayTarget.repaidAmount))
                 )
               }
-              className="tv-btn-secondary min-h-[38px] text-teal-800 border-teal-700/40 whitespace-nowrap"
+              className="tv-btn-secondary min-h-[38px] text-teal-800 border-teal-700/40"
             >
               Aloa manontolo
             </button>
@@ -382,7 +382,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
             </p>
           )}
           <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rep-amt" className="block text-xs font-medium text-slate-700">
                 Vola voaray izao (Ar)
               </label>
@@ -396,7 +396,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                 className="tv-input font-mono"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rep-date" className="block text-xs font-medium text-slate-700">
                 Daty nandraisana
               </label>
@@ -408,7 +408,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                 className="tv-input"
               />
             </div>
-            <div>
+            <div className="min-w-0">
               <label htmlFor="rep-acc" className="block text-xs font-medium text-slate-700">
                 Kaonty nidirany
               </label>
@@ -427,16 +427,16 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
             </div>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-            <label className="inline-flex min-h-[36px] items-center gap-2 text-xs text-slate-700">
+            <label className="inline-flex min-h-[36px] items-start gap-2 text-xs text-slate-700">
               <input
                 type="checkbox"
                 checked={creditAsIncome}
                 onChange={(e) => setCreditAsIncome(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-teal-700 shrink-0"
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 shrink-0"
               />
-              <span>Ampidiro avy hatrany amin’ny vola ananana ao amin’ilay kaonty</span>
+              <span className="leading-snug">Ampidiro avy hatrany amin’ny vola ananana ao amin’ilay kaonty</span>
             </label>
-            <div className="grid grid-cols-2 gap-2 sm:flex">
+            <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex">
               <button
                 type="button"
                 onClick={() => setRepayTarget(null)}
@@ -456,9 +456,9 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
       )}
 
       {/* List */}
-      <div className="rounded-xl border border-slate-200 bg-white">
+      <div className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div className="border-b border-slate-100 p-3.5 sm:p-4">
-          <div className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+          <div className="grid w-full grid-cols-1 min-[340px]:grid-cols-2 sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 min-w-0">
             {(
               [
                 ['all', 'Rehetra'],
@@ -471,7 +471,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                 key={k}
                 type="button"
                 onClick={() => setFilterStatus(k)}
-                className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2.5 sm:px-3 py-1 text-[11px] sm:text-xs font-semibold transition-all whitespace-nowrap ${
+                className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2 sm:px-3 py-1 text-center text-[11px] sm:text-xs font-semibold leading-tight transition-all sm:whitespace-nowrap ${
                   filterStatus === k
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'

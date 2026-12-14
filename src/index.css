@@ -6,8 +6,17 @@
 }
 
 @layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
   html,
-  body {
+  body,
+  #root {
+    width: 100%;
+    max-width: 100%;
     font-family: var(--font-sans);
     color: #0f172a;
     background-color: #f8fafc;
@@ -35,12 +44,14 @@
     letter-spacing: -0.02em;
     color: #0f172a;
     text-wrap: balance;
+    overflow-wrap: anywhere;
   }
 
   .tv-page-desc {
     font-size: clamp(0.8125rem, 0.35vw + 0.72rem, 0.875rem);
     line-height: 1.45;
     color: #475569;
+    overflow-wrap: break-word;
   }
 
   .tv-card-title {
@@ -48,64 +59,67 @@
     line-height: 1.35;
     font-weight: 600;
     color: #0f172a;
+    overflow-wrap: anywhere;
   }
 
   .tv-kpi-value {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-    font-size: clamp(1.0625rem, 1.7vw + 0.68rem, 1.5rem);
+    font-size: clamp(1rem, 1.6vw + 0.65rem, 1.5rem);
     line-height: 1.2;
     font-weight: 600;
     letter-spacing: -0.02em;
+    overflow-wrap: anywhere;
   }
 
   .tv-kpi-sub {
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
-    font-size: clamp(0.9375rem, 1.3vw + 0.68rem, 1.25rem);
+    font-size: clamp(0.9rem, 1.2vw + 0.66rem, 1.25rem);
     line-height: 1.25;
     font-weight: 600;
     letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
   }
 
   .tv-btn-primary {
-    @apply inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3.5 sm:px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-teal-800 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2;
+    @apply inline-flex min-h-[44px] sm:min-h-[40px] max-w-full items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 sm:px-4 py-2 text-center text-xs font-semibold leading-snug text-white shadow-xs transition-all hover:bg-teal-800 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2;
   }
 
   .tv-btn-secondary {
-    @apply inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 sm:px-4 py-2 text-xs font-semibold text-slate-800 shadow-2xs transition-all hover:bg-slate-50 hover:border-slate-400 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2;
+    @apply inline-flex min-h-[44px] sm:min-h-[40px] max-w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 sm:px-4 py-2 text-center text-xs font-semibold leading-snug text-slate-800 shadow-2xs transition-all hover:bg-slate-50 hover:border-slate-400 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2;
   }
 
   .tv-btn-dark {
-    @apply inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3.5 sm:px-4 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2;
+    @apply inline-flex min-h-[44px] sm:min-h-[40px] max-w-full items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 sm:px-4 py-2 text-center text-xs font-semibold leading-snug text-white shadow-xs transition-all hover:bg-slate-800 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2;
   }
 
   .tv-btn-danger {
-    @apply inline-flex min-h-[44px] sm:min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-red-50/80 px-3.5 sm:px-4 py-2 text-xs font-semibold text-red-700 shadow-2xs transition-all hover:bg-red-100 hover:border-red-400 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2;
+    @apply inline-flex min-h-[44px] sm:min-h-[40px] max-w-full items-center justify-center gap-1.5 rounded-lg border border-red-300 bg-red-50/80 px-3 sm:px-4 py-2 text-center text-xs font-semibold leading-snug text-red-700 shadow-2xs transition-all hover:bg-red-100 hover:border-red-400 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700 focus-visible:ring-offset-2;
   }
 
   .tv-btn-icon {
-    @apply inline-flex min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50/80 text-slate-700 transition-all hover:bg-slate-100 hover:border-slate-300 hover:text-slate-900 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700;
+    @apply inline-flex min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50/80 text-slate-700 transition-all hover:bg-slate-100 hover:border-slate-300 hover:text-slate-900 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700;
   }
 
   .tv-btn-icon-danger {
-    @apply inline-flex min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50/80 text-slate-500 transition-all hover:bg-red-50 hover:border-red-300 hover:text-red-700 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700;
+    @apply inline-flex min-h-[44px] min-w-[44px] sm:min-h-[38px] sm:min-w-[38px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50/80 text-slate-500 transition-all hover:bg-red-50 hover:border-red-300 hover:text-red-700 active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-700;
   }
 
   .tv-input {
-    @apply mt-1 w-full min-h-[44px] sm:min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 transition-colors focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15 disabled:bg-slate-100 disabled:text-slate-500;
+    @apply mt-1 block w-full min-w-0 max-w-full min-h-[44px] sm:min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 transition-colors focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15 disabled:bg-slate-100 disabled:text-slate-500;
   }
 
   .tv-select {
-    @apply mt-1 w-full min-h-[44px] sm:min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 transition-colors focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15 disabled:bg-slate-100;
+    @apply mt-1 block w-full min-w-0 max-w-full min-h-[44px] sm:min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 sm:px-3 text-sm text-slate-900 transition-colors focus:border-teal-700 focus:outline-none focus:ring-2 focus:ring-teal-700/15 disabled:bg-slate-100;
   }
 
   .tv-card {
-    @apply rounded-xl border border-slate-200 bg-white p-4 sm:p-5 lg:p-6;
+    @apply min-w-0 max-w-full rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5 lg:p-6;
   }
 
   .tv-kpi-card {
-    @apply rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5;
+    @apply min-w-0 max-w-full rounded-xl border border-slate-200 bg-white p-3.5 sm:p-5;
   }
 }
 
