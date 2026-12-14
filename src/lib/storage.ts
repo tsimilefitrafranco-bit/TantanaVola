@@ -1,5 +1,6 @@
 import type { CustomerConfig, LedgerData, SyncOperation } from '../types/finance';
 import { createDefaultCustomerConfig, stripLegacyDemoRecords } from './seed';
+import { coalesceSyncOperations } from './syncEngine';
 
 const DB_NAME = 'TantanaVolaDB';
 const DB_VERSION = 1;
@@ -188,7 +189,6 @@ export async function enqueueSyncOperations(
   ops: SyncOperation[]
 ): Promise<SyncOperation[]> {
   if (ops.length === 0) return loadSyncQueue(customerId);
-  const { coalesceSyncOperations } = await import('./syncEngine');
   const existing = await loadSyncQueue(customerId);
   const next = coalesceSyncOperations(existing, ops);
   await saveSyncQueue(customerId, next);

@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import type { DashboardSummary, HistoryEvent, LedgerData } from '../types/finance';
 import { formatAriary, formatDateMg, todayIsoDate } from './malagasy';
 
@@ -69,23 +68,36 @@ export function downloadHistoryCsv(events: HistoryEvent[], ledger: LedgerData) {
   URL.revokeObjectURL(url);
 }
 
-export function downloadSummaryPdf(
+function toPdfSafeText(text: string): string {
+  return String(text ?? '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D\u00AB\u00BB]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2026/g, '...');
+}
+
+export async function downloadSummaryPdf(
   ledger: LedgerData,
   summary: DashboardSummary,
   events: HistoryEvent[]
 ) {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   let y = 18;
 
   const line = (text: string, size = 10, bold = false) => {
-    if (y > 275) {
-      doc.addPage();
-      y = 18;
-    }
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
     doc.setFontSize(size);
-    doc.text(text, 15, y);
-    y += size * 0.55 + 2;
+    const wrapped = doc.splitTextToSize(toPdfSafeText(text), 180) as string[];
+    const step = size * 0.48 + 2;
+    for (const part of wrapped) {
+      if (y > 278) {
+        doc.addPage();
+        y = 18;
+      }
+      doc.text(part, 15, y);
+      y += step;
+    }
   };
 
   line('TANTANAVOLA - TATITRA ARA-BOLA', 16, true);
@@ -105,7 +117,7 @@ export function downloadSummaryPdf(
   line(`Vola azo ampiasaina am-pilaminana: ${formatAriary(summary.safelySpendable)}`, 10, true);
   y += 6;
 
-  line('TANTARAN\'NY FIKIRAKIRANA VOLA (FARANY)', 12, true);
+  line("TANTARAN'NY FIKIRAKIRANA VOLA (FARANY)", 12, true);
   for (const ev of events.slice(0, 35)) {
     line(
       `${ev.date} | ${ev.title.slice(0, 32)} | ${ev.categoryLabel.slice(0, 22)} | ${formatAriary(ev.amount)}`,

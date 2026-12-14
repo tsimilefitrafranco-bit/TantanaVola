@@ -41,32 +41,32 @@ export const PinGate: React.FC<PinGateProps> = ({ config, onUnlock }) => {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-3 py-6 sm:px-4 sm:py-12">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 sm:p-8 shadow-sm">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-teal-700 text-white">
+          <div className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-teal-700 text-white">
             <Lock className="h-5 w-5" />
           </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">TantanaVola</h1>
-            <p className="text-xs text-slate-500">
+          <div className="min-w-0">
+            <h1 className="tv-page-title">TantanaVola</h1>
+            <p className="text-xs text-slate-500 truncate">
               {config.customerName} · {config.customerId}
             </p>
           </div>
         </div>
 
-        <h2 className="mt-6 text-lg font-semibold text-slate-900">
+        <h2 className="mt-5 sm:mt-6 tv-card-title">
           Fanamarinana teny miafina
         </h2>
-        <p className="mt-1.5 text-sm text-slate-600">
+        <p className="mt-1 tv-page-desc">
           Mba hiarovana ny mombamomba ny volanao, ampidiro ny kaody miafina alohan’ny hijerena ny angona.
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label
               htmlFor="pin-unlock-input"
-              className="block text-sm font-medium text-slate-700"
+              className="block text-xs sm:text-sm font-medium text-slate-700"
             >
               Teny miafina (isa na teny)
             </label>
@@ -78,7 +78,7 @@ export const PinGate: React.FC<PinGateProps> = ({ config, onUnlock }) => {
               onChange={(e) => setPin(e.target.value)}
               disabled={!limit.allowed || submitting}
               placeholder="Ampidiro eto ny kaody miafina"
-              className="mt-1.5 w-full min-h-[44px] rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15 disabled:bg-slate-100"
+              className="tv-input mt-1.5"
             />
           </div>
 
@@ -107,14 +107,14 @@ export const PinGate: React.FC<PinGateProps> = ({ config, onUnlock }) => {
           <button
             type="submit"
             disabled={!limit.allowed || submitting}
-            className="flex w-full min-h-[44px] items-center justify-center gap-2 rounded-lg bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-teal-800 disabled:opacity-50"
+            className="tv-btn-primary w-full text-sm"
           >
             <span>{submitting ? 'Manamarina...' : 'Hanokatra ny kaonty'}</span>
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
 
-        <div className="mt-6 flex items-center gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
+        <div className="mt-5 flex items-center gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
           <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />
           <span>
             Voamarina amin’ny fomba miafina voasivana eto amin’ny fitaovanao sy ny tahiry manokana.

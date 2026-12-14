@@ -122,44 +122,44 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
   }, [allEvents, summaryRange]);
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+    <div className="space-y-5 sm:space-y-7">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="tv-page-title">
             Tantara sy tatitra ara-bola
           </h2>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 tv-page-desc">
             Fikarohana amin’ny antsipiriany ny fikirakirana vola rehetra ary fanondranana tatitra ho PDF sy tabilao CSV.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:flex sm:items-center gap-2 sm:shrink-0">
           <button
             type="button"
             onClick={() => downloadHistoryCsv(filteredEvents, ledger)}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            className="tv-btn-secondary w-full sm:w-auto whitespace-nowrap"
           >
-            <FileSpreadsheet className="h-4 w-4 text-teal-700" />
-            <span>Avoaka ho tabilao CSV</span>
+            <FileSpreadsheet className="h-4 w-4 text-teal-700 shrink-0" />
+            <span>Avoaka ho CSV</span>
           </button>
           <button
             type="button"
             onClick={() => downloadSummaryPdf(ledger, summary, filteredEvents)}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+            className="tv-btn-primary w-full sm:w-auto whitespace-nowrap"
           >
-            <FileText className="h-4 w-4" />
-            <span>Avoaka ho rakitra PDF</span>
+            <FileText className="h-4 w-4 shrink-0" />
+            <span>Avoaka ho PDF</span>
           </button>
         </div>
       </div>
 
       {/* Period Summary Selector */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold text-slate-900">
+      <div className="tv-card space-y-4">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <h3 className="tv-card-title text-sm sm:text-base">
             Famintinana araka ny elanelam-potoana
           </h3>
-          <div className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1">
+          <div className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-300 bg-slate-100 p-1">
             {(
               [
                 ['daily', 'Isan’andro'],
@@ -172,10 +172,10 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 key={k}
                 type="button"
                 onClick={() => setSummaryRange(k)}
-                className={`min-h-[32px] rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                className={`min-h-[38px] sm:min-h-[32px] rounded-md px-2.5 py-1 text-[11px] sm:text-xs font-medium whitespace-nowrap transition-colors ${
                   summaryRange === k
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600'
+                    ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {label}
@@ -184,22 +184,22 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-100 bg-slate-50 p-4">
-            <p className="text-xs text-slate-500">Vola niditra</p>
-            <p className="mt-1 font-mono text-xl font-semibold text-teal-800 tabular-nums">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3 sm:gap-4">
+          <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-3 sm:p-4 flex items-center justify-between gap-2 sm:block">
+            <p className="text-xs text-slate-600">Vola niditra</p>
+            <p className="sm:mt-1 tv-kpi-sub text-teal-800">
               {formatAriary(periodTotals.income)}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-100 bg-slate-50 p-4">
-            <p className="text-xs text-slate-500">Vola nivoaka</p>
-            <p className="mt-1 font-mono text-xl font-semibold text-slate-900 tabular-nums">
+          <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-3 sm:p-4 flex items-center justify-between gap-2 sm:block">
+            <p className="text-xs text-slate-600">Vola nivoaka</p>
+            <p className="sm:mt-1 tv-kpi-sub text-slate-900">
               {formatAriary(periodTotals.expense)}
             </p>
           </div>
-          <div className="rounded-lg border border-slate-100 bg-slate-50 p-4">
-            <p className="text-xs text-slate-500">Tahiry nampidirina</p>
-            <p className="mt-1 font-mono text-xl font-semibold text-sky-800 tabular-nums">
+          <div className="rounded-lg border border-slate-200/80 bg-slate-50 px-3.5 py-3 sm:p-4 flex items-center justify-between gap-2 sm:block">
+            <p className="text-xs text-slate-600">Tahiry nampidirina</p>
+            <p className="sm:mt-1 tv-kpi-sub text-sky-800">
               {formatAriary(periodTotals.savings)}
             </p>
           </div>
@@ -207,8 +207,8 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
       </div>
 
       {/* Filters + Searchable Ledger */}
-      <div className="rounded-xl border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 p-5 space-y-3">
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        <div className="border-b border-slate-100 p-3.5 sm:p-5 space-y-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label htmlFor="rep-search" className="block text-xs font-medium text-slate-600">
@@ -220,7 +220,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Lohateny na sokajy..."
-                className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 px-3 text-xs"
+                className="tv-input text-xs sm:text-sm"
               />
             </div>
             <div>
@@ -231,7 +231,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 id="rep-kind"
                 value={kindFilter}
                 onChange={(e) => setKindFilter(e.target.value as 'all' | HistoryEvent['kind'])}
-                className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                className="tv-select text-xs sm:text-sm"
               >
                 <option value="all">Rehetra</option>
                 {Object.entries(KIND_LABELS).map(([k, label]) => (
@@ -249,7 +249,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 id="rep-cat"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                className="tv-select text-xs sm:text-sm"
               >
                 <option value="all">Sokajy rehetra</option>
                 {uniqueCategories.map((c) => (
@@ -267,7 +267,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 id="rep-status"
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 text-xs"
+                className="tv-select text-xs sm:text-sm"
               >
                 <option value="all">Sata rehetra</option>
                 {uniqueStatuses.map((s) => (
@@ -279,7 +279,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3 sm:grid-cols-4">
             <div>
               <label htmlFor="rep-from" className="block text-xs font-medium text-slate-600">
                 Nanomboka daty
@@ -289,7 +289,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 type="date"
                 value={dateFrom}
                 onChange={(e) => setDateFrom(e.target.value)}
-                className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 px-3 text-xs"
+                className="tv-input text-xs sm:text-sm"
               />
             </div>
             <div>
@@ -301,7 +301,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 type="date"
                 value={dateTo}
                 onChange={(e) => setDateTo(e.target.value)}
-                className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 px-3 text-xs"
+                className="tv-input text-xs sm:text-sm"
               />
             </div>
             <div>
@@ -314,7 +314,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 min="0"
                 value={minAmount}
                 onChange={(e) => setMinAmount(e.target.value)}
-                className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 px-3 font-mono text-xs"
+                className="tv-input font-mono text-xs sm:text-sm"
               />
             </div>
             <div>
@@ -327,59 +327,82 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ ledger, summary }) => 
                 min="0"
                 value={maxAmount}
                 onChange={(e) => setMaxAmount(e.target.value)}
-                className="mt-1 w-full min-h-[38px] rounded-lg border border-slate-300 px-3 font-mono text-xs"
+                className="tv-input font-mono text-xs sm:text-sm"
               />
             </div>
           </div>
         </div>
 
-        <div className="px-5 py-3 border-b border-slate-100 flex items-center justify-between text-xs text-slate-500">
+        <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
           <span>Fikirakirana vola hita: {filteredEvents.length}</span>
           <span className="inline-flex items-center gap-1">
-            <Download className="h-3.5 w-3.5" />
+            <Download className="h-3.5 w-3.5 shrink-0" />
             <span>Azo alaina ho CSV na PDF</span>
           </span>
         </div>
 
         {filteredEvents.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">
+          <div className="p-6 sm:p-8 text-center text-sm text-slate-500">
             Tsy misy tantara mifanaraka amin’ny sivana nofidianao.
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-100 bg-slate-50 text-xs text-slate-600">
-                <tr>
-                  <th className="px-4 py-3 font-medium">Daty</th>
-                  <th className="px-4 py-3 font-medium">Lohateny</th>
-                  <th className="px-4 py-3 font-medium">Sokajy</th>
-                  <th className="px-4 py-3 font-medium">Kaonty</th>
-                  <th className="px-4 py-3 font-medium">Sata</th>
-                  <th className="px-4 py-3 text-right font-medium">Vola</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredEvents.map((ev) => (
-                  <tr key={ev.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
-                      {formatDateMg(ev.date)}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{ev.title}</td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      {ev.categoryLabel} · {KIND_LABELS[ev.kind]}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      {accountMap.get(ev.accountId) ?? 'Kaonty'}
-                    </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">{ev.statusLabel}</td>
-                    <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+          <>
+            {/* Mobile Compact Card Ledger */}
+            <div className="md:hidden divide-y divide-slate-100">
+              {filteredEvents.map((ev) => (
+                <div key={ev.id} className="px-4 py-3.5 space-y-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="text-sm font-semibold text-slate-900 min-w-0 break-words">
+                      {ev.title}
+                    </p>
+                    <p className="font-mono text-sm font-semibold text-slate-900 tabular-nums whitespace-nowrap shrink-0">
                       {formatAriary(ev.amount)}
-                    </td>
+                    </p>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    {formatDateMg(ev.date)} · {ev.categoryLabel} · {KIND_LABELS[ev.kind]} ·{' '}
+                    {accountMap.get(ev.accountId) ?? 'Kaonty'} · {ev.statusLabel}
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table Ledger */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-slate-100 bg-slate-50 text-xs text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Daty</th>
+                    <th className="px-4 py-3 font-medium">Lohateny</th>
+                    <th className="px-4 py-3 font-medium">Sokajy</th>
+                    <th className="px-4 py-3 font-medium">Kaonty</th>
+                    <th className="px-4 py-3 font-medium">Sata</th>
+                    <th className="px-4 py-3 text-right font-medium">Vola</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredEvents.map((ev) => (
+                    <tr key={ev.id} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 text-xs text-slate-600 whitespace-nowrap">
+                        {formatDateMg(ev.date)}
+                      </td>
+                      <td className="px-4 py-3 font-medium text-slate-900">{ev.title}</td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {ev.categoryLabel} · {KIND_LABELS[ev.kind]}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">
+                        {accountMap.get(ev.accountId) ?? 'Kaonty'}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-slate-600">{ev.statusLabel}</td>
+                      <td className="px-4 py-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                        {formatAriary(ev.amount)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

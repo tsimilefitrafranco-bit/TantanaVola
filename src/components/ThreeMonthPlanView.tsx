@@ -54,58 +54,58 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
   const evaluation = evaluateThreeMonthPlan(ledger, summary);
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900">
+    <div className="space-y-5 sm:space-y-7">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h2 className="tv-page-title">
             Drafitra fanatsarana ara-bola mandritra ny 3 volana
           </h2>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 tv-page-desc">
             Tanjona katsahina ny fanatsarana hatramin’ny 50% ny fandaminana ara-bola; ireto ambany ireto dia fandrefesana mifototra amin’ny angonao tena izy.
           </p>
         </div>
         <button
           type="button"
           onClick={onCaptureBaseline}
-          className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0 self-start"
+          className="tv-btn-secondary w-full sm:w-auto sm:self-start shrink-0"
         >
-          <Target className="h-4 w-4 text-teal-700" />
+          <Target className="h-4 w-4 text-teal-700 shrink-0" />
           <span>Raiketo ho fototra fanombohana izao</span>
         </button>
       </div>
 
       {/* Measured Progress Comparison */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+      <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="tv-kpi-card">
           <p className="text-xs text-slate-500">Fahavitan’ny fandaminana</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-teal-800 tabular-nums">
+          <p className="mt-1.5 tv-kpi-value text-teal-800">
             {evaluation.organizationScore}%
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Dingana vita {evaluation.mergedCompleted.length} / 13
           </p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="tv-kpi-card">
           <p className="text-xs text-slate-500">Tahan’ny tahiry ankehitriny</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+          <p className="mt-1.5 tv-kpi-value text-slate-900">
             {evaluation.currentSavingsRate}%
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Fototra fanombohana: {ledger.plan.baselineSavingsRate}%
           </p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="tv-kpi-card">
           <p className="text-xs text-slate-500">Fandaniana tsy maika</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+          <p className="mt-1.5 tv-kpi-value text-slate-900">
             {evaluation.currentNonEssentialShare}%
           </p>
           <p className="mt-1 text-xs text-slate-500">
             Fototra fanombohana: {ledger.plan.baselineNonEssentialShare}%
           </p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <div className="tv-kpi-card">
           <p className="text-xs text-slate-500">Fivoaran’ny vola ananana</p>
-          <p className="mt-1.5 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
+          <p className="mt-1.5 tv-kpi-value text-slate-900">
             {formatAriary(summary.availableMoney - ledger.plan.baselineAvailable)}
           </p>
           <p className="mt-1 text-xs text-slate-500">
@@ -115,7 +115,7 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
       </div>
 
       {/* 3-Month Checklist Cards */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-3">
         {PLAN_MONTHS.map((block) => {
           const doneCount = block.items.filter((i) =>
             evaluation.mergedCompleted.includes(i.id)
@@ -123,7 +123,7 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
           return (
             <div
               key={block.month}
-              className="rounded-xl border border-slate-200 bg-white p-6 flex flex-col justify-between"
+              className="tv-card flex flex-col justify-between"
             >
               <div>
                 <div className="flex items-center justify-between gap-2">
@@ -132,12 +132,12 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
                     {doneCount}/{block.items.length}
                   </span>
                 </div>
-                <h3 className="mt-2 text-base font-semibold text-slate-900">
+                <h3 className="mt-2 tv-card-title">
                   {block.month}
                 </h3>
                 <p className="mt-1 text-xs text-slate-500">{block.subtitle}</p>
 
-                <ul className="mt-5 space-y-2.5">
+                <ul className="mt-4 space-y-2">
                   {block.items.map((item) => {
                     const checked = evaluation.mergedCompleted.includes(item.id);
                     return (
@@ -145,16 +145,20 @@ export const ThreeMonthPlanView: React.FC<ThreeMonthPlanViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onToggleChecklist(item.id)}
-                          className="flex w-full items-start gap-2.5 rounded-lg p-1.5 text-left transition-colors hover:bg-slate-50"
+                          className={`flex w-full min-h-[44px] items-start gap-2.5 rounded-lg border px-3 py-2.5 text-left transition-colors active:scale-[0.99] ${
+                            checked
+                              ? 'border-teal-200 bg-teal-50/50 hover:bg-teal-50'
+                              : 'border-slate-200/80 bg-slate-50/60 hover:border-teal-300 hover:bg-teal-50/30'
+                          }`}
                         >
                           {checked ? (
                             <CheckCircle2 className="mt-0.5 h-4 w-4 text-teal-700 shrink-0" />
                           ) : (
-                            <Circle className="mt-0.5 h-4 w-4 text-slate-300 shrink-0" />
+                            <Circle className="mt-0.5 h-4 w-4 text-slate-400 shrink-0" />
                           )}
                           <span
-                            className={`text-sm ${
-                              checked ? 'text-slate-900 font-medium' : 'text-slate-600'
+                            className={`text-xs sm:text-sm leading-snug ${
+                              checked ? 'text-slate-900 font-medium' : 'text-slate-700'
                             }`}
                           >
                             {item.label}

@@ -45,7 +45,19 @@ async function callGasEndpoint<T>(
       };
     }
 
-    const parsed = (await response.json()) as GasApiResponse<T>;
+    const rawText = await response.text();
+    let parsed: GasApiResponse<T> | null = null;
+    try {
+      parsed = JSON.parse(rawText) as GasApiResponse<T>;
+    } catch {
+      return {
+        ok: false,
+        errorCode: 'INVALID_RESPONSE',
+        messageMg:
+          'Tsy ara-dalàna ny valiny avy amin’ny lohamilina — hamarino fa navoaka ho azon’ny fampiharana ampiasaina ny Google Apps Script.',
+      };
+    }
+
     if (!parsed || typeof parsed.ok !== 'boolean') {
       return {
         ok: false,
@@ -56,7 +68,7 @@ async function callGasEndpoint<T>(
     return parsed;
   } catch (err) {
     if (timeoutId) clearTimeout(timeoutId);
-    console.error('GAS API connection error:', err);
+    console.warn('GAS API connection error:', err);
     return {
       ok: false,
       errorCode: 'NETWORK_ERROR',

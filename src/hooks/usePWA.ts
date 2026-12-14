@@ -41,14 +41,18 @@ export function usePWAInstall() {
 
   const install = async () => {
     if (!deferredPrompt) return false;
-    await deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      setIsInstalled(true);
-      setDeferredPrompt(null);
-      return true;
+    try {
+      await deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setIsInstalled(true);
+        setDeferredPrompt(null);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
     }
-    return false;
   };
 
   return {
@@ -92,6 +96,9 @@ export function useServiceWorkerUpdate() {
         },
         onOfflineReady() {
           // App shell cached for offline usage
+        },
+        onRegisterError() {
+          // Ignore service worker registration errors in restricted frames
         },
       });
       setUpdateFn(() => updateSW);

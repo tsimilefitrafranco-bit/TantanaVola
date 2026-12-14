@@ -54,7 +54,7 @@ import {
   nextRateLimitState,
   verifyPinHash,
 } from './lib/security';
-import { createEmptyLedger } from './lib/seed';
+import { createEmptyLedger, stripLegacyDemoRecords } from './lib/seed';
 import {
   enqueueSyncOperations,
   getActiveCustomerId,
@@ -130,6 +130,7 @@ export default function App() {
   const pendingOpsRef = useRef<SyncOperation[]>([]);
   const syncInFlightRef = useRef(false);
   const unlockedPinHashRef = useRef<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     ledgerRef.current = ledger;
@@ -140,8 +141,11 @@ export default function App() {
   }, [pendingOps]);
 
   const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 3600);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 3600);
   }, []);
 
   const bootstrap = useCallback(async () => {
@@ -1024,6 +1028,8 @@ export default function App() {
   const handleSetPin = async (pin: string | null) => {
     if (!activeConfig) return;
     if (!pin) {
+      unlockedPinHashRef.current = null;
+      setSessionToken(null);
       const updated: CustomerConfig = {
         ...activeConfig,
         pinEnabled: false,
@@ -1038,6 +1044,7 @@ export default function App() {
     }
     const salt = generateSalt();
     const hash = await hashPin(pin, salt);
+    unlockedPinHashRef.current = hash;
     const updated: CustomerConfig = {
       ...activeConfig,
       pinEnabled: true,
@@ -1117,29 +1124,61 @@ export default function App() {
     return { ok: true, msg: 'Tsy mbola misy angona voatahiry any amin’ny Google Sheets.' };
   };
 
-  const handleResetEmptyData = () => {
+  const handleResetEmptyData = async () => {
     if (!activeConfig) return;
     const clean = createEmptyLedger(activeConfig.customerName);
     ledgerRef.current = clean;
-    saveCustomerLedger(activeConfig.customerId, clean);
-    saveSyncQueue(activeConfig.customerId, []);
     pendingOpsRef.current = [];
     setPendingOps([]);
     setSyncError(null);
     setLedger(clean);
+    await Promise.all([
+      saveCustomerLedger(activeConfig.customerId, clean),
+      saveSyncQueue(activeConfig.customerId, []),
+    ]);
     showToast('Nodiovina ny kaonty.');
   };
 
   const handleImportBackupJson = (jsonText: string) => {
     if (!activeConfig) return { ok: false, msg: 'Tsy hita ny kaonty.' };
     try {
-      const parsed = JSON.parse(jsonText) as { ledger?: LedgerData };
-      if (!parsed.ledger || !Array.isArray(parsed.ledger.accounts)) {
+      const parsed = JSON.parse(jsonText) as { ledger?: Partial<LedgerData> };
+      const raw = parsed.ledger;
+      if (!raw || !Array.isArray(raw.accounts)) {
         return { ok: false, msg: 'Tsy ara-dalàna ity rakitra tahiry ity.' };
       }
-      ledgerRef.current = parsed.ledger;
-      saveCustomerLedger(activeConfig.customerId, parsed.ledger);
-      setLedger(parsed.ledger);
+      const base = createEmptyLedger(activeConfig.customerName);
+      const normalized: LedgerData = {
+        ...base,
+        ...raw,
+        profile: { ...base.profile, ...(raw.profile ?? {}) },
+        accounts: raw.accounts.length > 0 ? raw.accounts : base.accounts,
+        incomes: Array.isArray(raw.incomes) ? raw.incomes : [],
+        expenses: Array.isArray(raw.expenses) ? raw.expenses : [],
+        receivables: Array.isArray(raw.receivables) ? raw.receivables : [],
+        debts: Array.isArray(raw.debts) ? raw.debts : [],
+        repayments: Array.isArray(raw.repayments) ? raw.repayments : [],
+        savingsGoals: Array.isArray(raw.savingsGoals) ? raw.savingsGoals : [],
+        savingsTransactions: Array.isArray(raw.savingsTransactions) ? raw.savingsTransactions : [],
+        transfers: Array.isArray(raw.transfers) ? raw.transfers : [],
+        readNotificationIds: Array.isArray(raw.readNotificationIds) ? raw.readNotificationIds : [],
+        notificationsSettings: {
+          ...base.notificationsSettings,
+          ...(raw.notificationsSettings ?? {}),
+        },
+        plan: {
+          ...base.plan,
+          ...(raw.plan ?? {}),
+          completedChecklistIds: Array.isArray(raw.plan?.completedChecklistIds)
+            ? raw.plan.completedChecklistIds
+            : [],
+        },
+        lastUpdatedAt: new Date().toISOString(),
+      };
+      const { cleaned } = stripLegacyDemoRecords(normalized);
+      ledgerRef.current = cleaned;
+      void saveCustomerLedger(activeConfig.customerId, cleaned);
+      setLedger(cleaned);
       return { ok: true, msg: 'Voaverina soa aman-tsara ny tahiry avy amin’ny rakitra.' };
     } catch {
       return { ok: false, msg: 'Tsy afaka namaky ny rakitra tahiry.' };
@@ -1229,23 +1268,25 @@ export default function App() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen">
-        {/* Top Bar (3-zone contract: Breadcrumb/Title — Nav/Status — 1 Primary Action) */}
-        <header className="no-print sticky top-0 z-30 flex h-14 lg:h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md lg:px-8">
-          <div className="flex items-center gap-3 min-w-0">
-            <h1 className="text-base lg:text-lg font-bold tracking-tight text-slate-900 truncate">
+      <div className="flex-1 lg:pl-64 flex flex-col min-h-screen min-w-0">
+        {/* Top Bar (3-zone contract: Title — Status/Utilities — 1 Primary Action) */}
+        <header className="no-print sticky top-0 z-30 flex h-13 sm:h-14 lg:h-16 items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 bg-white/95 px-3 sm:px-5 lg:px-8 backdrop-blur-md">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
+            <h1 className="text-sm sm:text-base lg:text-lg font-bold tracking-tight text-slate-900 truncate">
               {currentNavLabel}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <SyncStatusBadge
               status={syncStatus}
               pendingCount={pendingOps.length}
               mode={activeConfig.mode}
               onRetrySync={syncPendingNow}
             />
-            <PWAInstallButton />
+            <div className="hidden sm:block">
+              <PWAInstallButton />
+            </div>
 
             <div className="relative">
               <button
@@ -1255,7 +1296,7 @@ export default function App() {
                   handleMarkNotificationsRead();
                 }}
                 aria-label={`Fampahatsiahivana (${unreadRemindersCount} tsy mbola novakiana)`}
-                className="relative flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                className="relative flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 active:scale-[0.97]"
               >
                 <Bell className="h-4 w-4" />
                 {unreadRemindersCount > 0 && (
@@ -1266,7 +1307,7 @@ export default function App() {
               </button>
 
               {showNotifPanel && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-xl border border-slate-200 bg-white p-4 shadow-xl z-50">
+                <div className="fixed left-3 right-3 top-14 sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 rounded-xl border border-slate-200 bg-white p-4 shadow-xl z-50">
                   <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                     <span className="text-xs font-semibold text-slate-900">
                       Fampahatsiahivana ({reminders.length})
@@ -1275,7 +1316,7 @@ export default function App() {
                       type="button"
                       onClick={() => setShowNotifPanel(false)}
                       aria-label="Hanakatona ny fampahatsiahivana"
-                      className="text-slate-400 hover:text-slate-700"
+                      className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1307,7 +1348,7 @@ export default function App() {
                   setUnlocked(false);
                 }}
                 aria-label="Hidio ny kaonty"
-                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 active:scale-[0.97]"
               >
                 <Lock className="h-4 w-4" />
               </button>
@@ -1316,17 +1357,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSection('income')}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
+              aria-label="Hampiditra vola"
+              className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-2.5 sm:px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-teal-800 active:scale-[0.98] whitespace-nowrap shrink-0"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 shrink-0" />
               <span className="hidden sm:inline">Hampiditra vola</span>
-              <span className="sm:hidden">Vola</span>
+              <span className="hidden min-[380px]:inline sm:hidden">Vola</span>
             </button>
           </div>
         </header>
 
         {/* Main View */}
-        <main className="flex-1 px-4 py-6 pb-24 lg:px-8 lg:py-8 lg:pb-12 max-w-7xl w-full mx-auto">
+        <main className="flex-1 px-3 py-4 pb-20 sm:px-5 sm:py-6 lg:px-8 lg:py-8 lg:pb-12 max-w-7xl w-full mx-auto min-w-0">
           {section === 'dashboard' && (
             <DashboardView
               ledger={ledger}
@@ -1426,10 +1468,10 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Fixed Bottom Navigation (<= 15% aggregate height with 52px header) */}
+      {/* Mobile Fixed Bottom Navigation */}
       <nav
         aria-label="Fitetezana finday"
-        className="no-print fixed bottom-0 left-0 right-0 z-40 grid h-14 grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden"
+        className="no-print fixed bottom-0 left-0 right-0 z-40 grid grid-cols-5 border-t border-slate-200 bg-white/95 backdrop-blur-md lg:hidden pb-[env(safe-area-inset-bottom)]"
       >
         {(
           [
@@ -1449,23 +1491,37 @@ export default function App() {
                 setSection(tab.id);
                 setMobileDrawerOpen(false);
               }}
-              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-                active ? 'text-teal-800 font-semibold' : 'text-slate-500'
+              className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-0.5 text-[9.5px] min-[360px]:text-[11px] font-medium transition-colors active:bg-slate-100 ${
+                active ? 'bg-teal-50/70 text-teal-800 font-semibold' : 'text-slate-600'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span>{tab.label}</span>
+              {active && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-0 left-3 right-3 h-0.5 rounded-b bg-teal-700"
+                />
+              )}
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="truncate max-w-full">{tab.label}</span>
             </button>
           );
         })}
         <button
           type="button"
           onClick={() => setMobileDrawerOpen((v) => !v)}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-            mobileDrawerOpen ? 'text-teal-800 font-semibold' : 'text-slate-500'
+          className={`relative flex min-h-[52px] flex-col items-center justify-center gap-0.5 px-0.5 text-[9.5px] min-[360px]:text-[11px] font-medium transition-colors active:bg-slate-100 ${
+            mobileDrawerOpen || ['receivables', 'plan', 'reports', 'settings'].includes(section)
+              ? 'bg-teal-50/70 text-teal-800 font-semibold'
+              : 'text-slate-600'
           }`}
         >
-          <Menu className="h-4 w-4" />
+          {['receivables', 'plan', 'reports', 'settings'].includes(section) && (
+            <span
+              aria-hidden="true"
+              className="absolute top-0 left-3 right-3 h-0.5 rounded-b bg-teal-700"
+            />
+          )}
+          <Menu className="h-4 w-4 shrink-0" />
           <span>Hafa</span>
         </button>
       </nav>
@@ -1477,7 +1533,7 @@ export default function App() {
           onClick={() => setMobileDrawerOpen(false)}
         >
           <div
-            className="absolute bottom-14 left-0 right-0 rounded-t-2xl border-t border-slate-200 bg-white p-5 shadow-xl"
+            className="absolute bottom-[52px] left-0 right-0 rounded-t-2xl border-t border-slate-200 bg-white p-4 sm:p-5 shadow-xl pb-[calc(1rem+env(safe-area-inset-bottom))]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
@@ -1488,12 +1544,12 @@ export default function App() {
                 type="button"
                 onClick={() => setMobileDrawerOpen(false)}
                 aria-label="Hanakatona ny lisitra"
-                className="p-1 text-slate-500"
+                className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="mt-3 grid grid-cols-1 min-[360px]:grid-cols-2 gap-2">
               {(
                 [
                   { id: 'receivables', label: 'Vola horaisina', icon: Users },
@@ -1511,17 +1567,20 @@ export default function App() {
                       setSection(item.id);
                       setMobileDrawerOpen(false);
                     }}
-                    className={`flex min-h-[44px] items-center gap-2.5 rounded-lg border px-3 text-xs font-medium ${
+                    className={`flex min-h-[44px] items-center gap-2.5 rounded-lg border px-3 text-xs font-semibold transition-colors active:scale-[0.98] ${
                       section === item.id
                         ? 'border-teal-700 bg-teal-50 text-teal-900'
-                        : 'border-slate-200 text-slate-700'
+                        : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span>{item.label}</span>
+                    <span className="truncate">{item.label}</span>
                   </button>
                 );
               })}
+            </div>
+            <div className="mt-3 flex justify-stretch sm:hidden">
+              <PWAInstallButton />
             </div>
           </div>
         </div>
@@ -1531,7 +1590,7 @@ export default function App() {
       {toastMsg && (
         <div
           role="status"
-          className="fixed bottom-20 right-4 z-50 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg lg:bottom-6"
+          className="fixed bottom-16 left-3 right-3 sm:left-auto sm:right-4 z-50 rounded-lg bg-slate-900 px-4 py-2.5 text-center sm:text-left text-xs font-medium text-white shadow-lg lg:bottom-6"
         >
           {toastMsg}
         </div>

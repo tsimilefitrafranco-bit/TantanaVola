@@ -19,6 +19,8 @@ import {
   isCustomerIdValid,
   isWebAppUrlValid,
   nextRateLimitState,
+  sha256Hex,
+  sha256PureJs,
   verifyPinHash,
 } from './security';
 import { createEmptyLedger, stripLegacyDemoRecords } from './seed';
@@ -267,6 +269,11 @@ test('recurring expense computes next due dates and reminders/advice work from a
 });
 
 test('security: salted PIN hashing, verification, rate limiting, URL validation, and customer link isolation', async () => {
+  for (const sample of ['', '1234', 'TantanaVola — vola an-tanana sy ’tahiry']) {
+    const expected = await sha256Hex(sample);
+    const pure = sha256PureJs(new TextEncoder().encode(sample));
+    assert.equal(pure, expected);
+  }
   const salt = generateSalt();
   const hash = await hashPin('1234', salt);
   assert.equal(await verifyPinHash('1234', salt, hash), true);
