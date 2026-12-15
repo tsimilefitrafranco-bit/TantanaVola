@@ -36,7 +36,36 @@ export interface ServerAuthStoreOptions {
   dataDir?: string;
   adminSetupKey?: string;
   serverless?: boolean;
+  requireDurableBlob?: boolean;
   getBlobBackend?: () => AuthBlobBackend | null;
+}
+
+export class StorageUnavailableError extends Error {
+  constructor(message: string, public readonly causeError?: unknown) {
+    super(message);
+    this.name = 'StorageUnavailableError';
+  }
+}
+
+export function isStorageError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const e = err as { name?: unknown; message?: unknown; code?: unknown };
+  const name = typeof e.name === 'string' ? e.name : '';
+  const code = typeof e.code === 'string' ? e.code : '';
+  const msg = typeof e.message === 'string' ? e.message : '';
+  if (
+    name === 'StorageUnavailableError' ||
+    name === 'BlobsConsistencyError' ||
+    name === 'MissingBlobsEnvironmentError' ||
+    name === 'BlobsInternalError' ||
+    name === 'InvalidBlobsRegionError'
+  ) {
+    return true;
+  }
+  if (code === 'EROFS' || code === 'EACCES' || code === 'ENOENT' || code === 'ENOSPC') {
+    return true;
+  }
+  return /netlify blobs|uncachededgeurl|storage unavailable/i.test(msg);
 }
 
 export class ServerAuthStore {
@@ -47,6 +76,7 @@ export class ServerAuthStore {
   private readonly explicitSetupKey: string;
   private readonly getBlobBackend?: () => AuthBlobBackend | null;
   private readonly isServerless: boolean;
+  private readonly requireDurableBlob: boolean;
   private loggedMissingAdminNotice = false;
   private warnedInvalidEnvAdmin = false;
   private envAdminConfigInvalid = false;
@@ -65,6 +95,7 @@ export class ServerAuthStore {
       Boolean(opts.serverless) ||
       process.env.NETLIFY === 'true' ||
       Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+    this.requireDurableBlob = Boolean(opts.requireDurableBlob);
 
     const explicitDir = opts.dataDir || process.env.DATA_DIR;
     const preferredDir = explicitDir
@@ -186,8 +217,15 @@ export class ServerAuthStore {
    * and applies server-only ADMIN_EMAIL / ADMIN_PASSWORD environment variables.
    */
   async ensureReady(): Promise<void> {
-    const blobBackend = this.getBlobBackend?.();
+    await this.writeChain.catch(() => undefined);
+
+    const blobBackend = this.getBlobBackend?.() ?? null;
     if (!blobBackend) {
+      if (this.requireDurableBlob) {
+        throw new StorageUnavailableError(
+          'Netlify Blobs storage is required in this serverless runtime but is not configured.'
+        );
+      }
       if (this.syncEnvAdmin(false)) {
         await this.persist();
       }
@@ -212,6 +250,20 @@ export class ServerAuthStore {
     this.syncEnvAdmin(false);
     await this.persist();
     this.logMissingAdminOnceIfNeeded();
+  }
+
+  /**
+   * Actively checks storage availability (reads Netlify Blobs with strong consistency
+   * or verifies local file storage accessibility). Throws on storage error.
+   */
+  async checkHealth(): Promise<{ storage: 'netlify-blobs-strong' | 'local-file' }> {
+    await this.ensureReady();
+    const blobBackend = this.getBlobBackend?.() ?? null;
+    if (blobBackend) {
+      return { storage: 'netlify-blobs-strong' };
+    }
+    fs.accessSync(path.dirname(this.filePath), fs.constants.R_OK | fs.constants.W_OK);
+    return { storage: 'local-file' };
   }
 
   private logMissingAdminOnceIfNeeded(): void {

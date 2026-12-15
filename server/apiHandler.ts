@@ -21,7 +21,7 @@ import {
   proxyPullUserLedger,
   proxySyncBatchUserLedger,
 } from './gasProxy.ts';
-import { ServerAuthStore } from './store.ts';
+import { ServerAuthStore, isStorageError } from './store.ts';
 
 const SESSION_COOKIE_NAME = 'tv_session';
 const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024;
@@ -259,12 +259,14 @@ export async function handleApiRequest(
   }
 
   try {
-    // Health endpoint stays fast and confirms serverless function reachability
+    // Health endpoint verifies active storage availability (Netlify Blobs strong consistency or local disk)
     if (method === 'GET' && apiPath === '/api/health') {
-      await store.ensureReady();
+      const health = await store.checkHealth();
       return respond(200, {
         ok: true,
         service: 'TantanaVola',
+        storage: health.storage,
+        consistency: health.storage === 'netlify-blobs-strong' ? 'strong' : 'local',
         needsAdminSetup: store.needsAdminSetup(),
       });
     }
@@ -1039,8 +1041,30 @@ export async function handleApiRequest(
     });
   } catch (err) {
     const errName = err instanceof Error ? err.name : 'UnknownError';
-    const errMsg = err instanceof Error ? err.message : String(err);
-    console.error(`[TantanaVola API Error] ${method} ${apiPath} -> ${errName}: ${errMsg}`);
+    const rawMsg = err instanceof Error ? err.message : String(err);
+    const safeMsg = rawMsg
+      .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+      .replace(/\b[A-Za-z0-9_-]{40,}\b/g, '[REDACTED]');
+
+    console.error(`[TantanaVola API Error] ${method} ${apiPath} -> ${errName}: ${safeMsg}`);
+
+    if (isStorageError(err)) {
+      return {
+        statusCode: 503,
+        headers: baseHeaders,
+        body: JSON.stringify({
+          ok: false,
+          service: 'TantanaVola',
+          storage: 'unavailable',
+          errorCode: 'STORAGE_UNAVAILABLE',
+          errorName: errName,
+          messageMg:
+            'Tsy afaka mifandray amin’ny fitahirizana angona (Netlify Blobs) ny lohamilina.',
+          detail: `${errName}: ${safeMsg}`,
+        }),
+      };
+    }
+
     return {
       statusCode: 500,
       headers: baseHeaders,
@@ -1048,7 +1072,7 @@ export async function handleApiRequest(
         ok: false,
         errorCode: 'INTERNAL_SERVER_ERROR',
         messageMg: 'Nisy olana ara-teknika tamin’ny lohamilina.',
-        detail: process.env.NODE_ENV !== 'production' ? `${errName}: ${errMsg}` : undefined,
+        detail: process.env.NODE_ENV !== 'production' ? `${errName}: ${safeMsg}` : undefined,
       }),
     };
   }
