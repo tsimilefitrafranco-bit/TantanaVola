@@ -1,26 +1,10 @@
-import 'dotenv/config';
 import { connectLambda, getStore } from '@netlify/blobs';
 import type { Handler, HandlerContext, HandlerEvent, HandlerResponse } from '@netlify/functions';
-import serverless from 'serverless-http';
-import { createServerApp } from '../../server/app.ts';
-import type { AuthBlobBackend, PersistedStoreShape } from '../../server/store.ts';
+import { ApiRuntimeContext, handleApiRequest, normalizeApiPath } from '../../server/apiHandler.ts';
+import { type AuthBlobBackend, type PersistedStoreShape, ServerAuthStore } from '../../server/store.ts';
 
 const BLOB_STORE_NAME = 'tantanavola-auth';
 const BLOB_STORE_KEY = 'auth-store-v1';
-
-function normalizeNetlifyApiPath(rawPath: string | undefined): string {
-  const path = rawPath || '/api';
-  if (path === '/.netlify/functions/api' || path === '/.netlify/functions/api/') {
-    return '/api';
-  }
-  if (path.startsWith('/.netlify/functions/api/')) {
-    return `/api/${path.slice('/.netlify/functions/api/'.length)}`;
-  }
-  if (path === '/api' || path.startsWith('/api/')) {
-    return path;
-  }
-  return path.startsWith('/') ? `/api${path}` : `/api/${path}`;
-}
 
 export interface CreateNetlifyApiOptions {
   dataDir?: string;
@@ -28,21 +12,55 @@ export interface CreateNetlifyApiOptions {
   blobBackendOverride?: AuthBlobBackend | null;
 }
 
-export function createNetlifyApiHandler(options: CreateNetlifyApiOptions = {}): Handler {
+function collectNormalizedHeaders(event: HandlerEvent): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (event.headers) {
+    for (const [k, v] of Object.entries(event.headers)) {
+      if (typeof v === 'string' && v) {
+        out[k.toLowerCase()] = v;
+      }
+    }
+  }
+  if (event.multiValueHeaders) {
+    for (const [k, v] of Object.entries(event.multiValueHeaders)) {
+      if (Array.isArray(v) && v.length > 0) {
+        const lower = k.toLowerCase();
+        if (!out[lower]) {
+          out[lower] = v.join('; ');
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function decodeEventBody(event: HandlerEvent): string {
+  if (!event.body) return '';
+  if (event.isBase64Encoded) {
+    return Buffer.from(event.body, 'base64').toString('utf8');
+  }
+  return event.body;
+}
+
+export type NetlifySyncHandler = (
+  event: HandlerEvent,
+  context: HandlerContext
+) => Promise<HandlerResponse>;
+
+export function createNetlifyApiHandler(options: CreateNetlifyApiOptions = {}): NetlifySyncHandler {
   let activeBlobBackend: AuthBlobBackend | null = options.blobBackendOverride ?? null;
 
-  const { app } = createServerApp({
+  const store = new ServerAuthStore({
     dataDir: options.dataDir,
     adminSetupKey: options.adminSetupKey,
     serverless: true,
     getBlobBackend: () => activeBlobBackend,
   });
-
-  const wrappedApp = serverless(app);
+  const runtimeCtx = new ApiRuntimeContext();
 
   return async (
     event: HandlerEvent,
-    context: HandlerContext
+    _context: HandlerContext
   ): Promise<HandlerResponse> => {
     if (options.blobBackendOverride === undefined) {
       activeBlobBackend = null;
@@ -50,14 +68,15 @@ export function createNetlifyApiHandler(options: CreateNetlifyApiOptions = {}): 
         const lambdaEvent = event as HandlerEvent & { blobs?: string };
         const hasLambdaBlobs = Boolean(lambdaEvent.blobs);
         const siteID = process.env.NETLIFY_SITE_ID?.trim();
-        const token = process.env.NETLIFY_AUTH_TOKEN?.trim() || process.env.NETLIFY_BLOBS_TOKEN?.trim();
+        const token =
+          process.env.NETLIFY_AUTH_TOKEN?.trim() || process.env.NETLIFY_BLOBS_TOKEN?.trim();
 
         if (hasLambdaBlobs) {
           connectLambda(lambdaEvent as unknown as Parameters<typeof connectLambda>[0]);
         }
 
         if (hasLambdaBlobs || globalThis.netlifyBlobsContext || (siteID && token)) {
-          const store =
+          const blobStore =
             siteID && token && !hasLambdaBlobs && !globalThis.netlifyBlobsContext
               ? getStore({ name: BLOB_STORE_NAME, consistency: 'strong', siteID, token })
               : getStore({ name: BLOB_STORE_NAME, consistency: 'strong' });
@@ -65,32 +84,70 @@ export function createNetlifyApiHandler(options: CreateNetlifyApiOptions = {}): 
           activeBlobBackend = {
             async read(): Promise<PersistedStoreShape | null> {
               try {
-                const data = await store.get(BLOB_STORE_KEY, { type: 'json' });
+                const data = await blobStore.get(BLOB_STORE_KEY, { type: 'json' });
                 return (data as PersistedStoreShape | null) ?? null;
-              } catch {
-                return null;
+              } catch (err) {
+                console.error(
+                  '[TantanaVola Blobs] Read error:',
+                  err instanceof Error ? err.message : err
+                );
+                throw err;
               }
             },
             async write(state: PersistedStoreShape): Promise<void> {
-              await store.setJSON(BLOB_STORE_KEY, state);
+              await blobStore.setJSON(BLOB_STORE_KEY, state);
             },
           };
         }
-      } catch {
-        // Fallback to writable /tmp directory + env admin when Netlify Blobs context is absent
+      } catch (err) {
+        console.warn(
+          '[TantanaVola Blobs] Falling back to serverless temp store:',
+          err instanceof Error ? err.message : err
+        );
         activeBlobBackend = null;
       }
     }
 
-    const normalizedPath = normalizeNetlifyApiPath(event.path);
-    const normalizedEvent: HandlerEvent = {
-      ...event,
-      path: normalizedPath,
-    };
+    const headers = collectNormalizedHeaders(event);
+    const bodyText = decodeEventBody(event);
+    const ip =
+      headers['x-nf-client-connection-ip'] ||
+      headers['x-forwarded-for']?.split(',')[0]?.trim() ||
+      'unknown';
 
-    const result = (await wrappedApp(normalizedEvent, context)) as HandlerResponse;
-    return result;
+    const result = await handleApiRequest(
+      {
+        method: event.httpMethod || 'GET',
+        path: normalizeApiPath(event.path),
+        headers,
+        bodyText,
+        ip,
+      },
+      store,
+      runtimeCtx
+    );
+
+    const outHeaders: Record<string, string> = { ...result.headers };
+    const cookies = result.multiValueHeaders?.['set-cookie'];
+    if (cookies && cookies.length === 1) {
+      outHeaders['set-cookie'] = cookies[0];
+    }
+
+    return {
+      statusCode: result.statusCode,
+      headers: outHeaders,
+      multiValueHeaders: result.multiValueHeaders,
+      body: result.body,
+      isBase64Encoded: false,
+    };
   };
 }
 
-export const handler: Handler = createNetlifyApiHandler();
+const defaultNetlifyHandler: NetlifySyncHandler = createNetlifyApiHandler();
+
+export const handler: Handler = async (
+  event: HandlerEvent,
+  context: HandlerContext
+): Promise<HandlerResponse> => {
+  return defaultNetlifyHandler(event, context);
+};

@@ -43,9 +43,13 @@ export class ServerAuthStore {
   private filePath: string;
   private state: PersistedStoreShape;
   private writeChain: Promise<void> = Promise.resolve();
-  private readonly runtimeSetupKey: string;
+  private runtimeSetupKey: string;
+  private readonly explicitSetupKey: string;
   private readonly getBlobBackend?: () => AuthBlobBackend | null;
+  private readonly isServerless: boolean;
+  private loggedMissingAdminNotice = false;
   private warnedInvalidEnvAdmin = false;
+  private envAdminConfigInvalid = false;
 
   constructor(
     dataDirOrOptions?: string | ServerAuthStoreOptions,
@@ -57,8 +61,7 @@ export class ServerAuthStore {
         : dataDirOrOptions ?? {};
 
     this.getBlobBackend = opts.getBlobBackend;
-
-    const isServerless =
+    this.isServerless =
       Boolean(opts.serverless) ||
       process.env.NETLIFY === 'true' ||
       Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
@@ -66,7 +69,7 @@ export class ServerAuthStore {
     const explicitDir = opts.dataDir || process.env.DATA_DIR;
     const preferredDir = explicitDir
       ? path.resolve(explicitDir)
-      : isServerless
+      : this.isServerless
       ? path.join(os.tmpdir(), 'tantanavola-data')
       : path.resolve('./data');
 
@@ -74,16 +77,23 @@ export class ServerAuthStore {
     this.state = this.loadFromDisk();
     this.syncEnvAdmin(true);
 
-    const envKey = (opts.adminSetupKey ?? process.env.ADMIN_SETUP_KEY ?? '').trim();
+    this.explicitSetupKey = (opts.adminSetupKey ?? process.env.ADMIN_SETUP_KEY ?? '').trim();
     if (!this.hasAnyAdmin()) {
-      this.runtimeSetupKey = envKey || crypto.randomBytes(18).toString('base64url');
-      if (!envKey && !opts.adminSetupKey && process.env.NODE_ENV !== 'test') {
+      this.runtimeSetupKey =
+        this.explicitSetupKey || crypto.randomBytes(18).toString('base64url');
+      // Defer setup-key logging in serverless mode until ensureReady() has checked durable Blob storage
+      if (
+        !this.isServerless &&
+        !this.explicitSetupKey &&
+        process.env.NODE_ENV !== 'test'
+      ) {
+        this.loggedMissingAdminNotice = true;
         console.info(
           `[TantanaVola] Mbola tsy misy mpitantana voafaritra. Ampidiro ADMIN_EMAIL sy ADMIN_PASSWORD na ampiasao ity ADMIN_SETUP_KEY tokana ity: ${this.runtimeSetupKey}`
         );
       }
     } else {
-      this.runtimeSetupKey = envKey;
+      this.runtimeSetupKey = this.explicitSetupKey;
     }
   }
 
@@ -103,7 +113,9 @@ export class ServerAuthStore {
     }
   }
 
-  private normalizeShape(parsed: Partial<PersistedStoreShape> | null | undefined): PersistedStoreShape | null {
+  private normalizeShape(
+    parsed: Partial<PersistedStoreShape> | null | undefined
+  ): PersistedStoreShape | null {
     if (!parsed || !parsed.users || typeof parsed.signingSecret !== 'string') {
       return null;
     }
@@ -179,6 +191,7 @@ export class ServerAuthStore {
       if (this.syncEnvAdmin(false)) {
         await this.persist();
       }
+      this.logMissingAdminOnceIfNeeded();
       return;
     }
 
@@ -191,21 +204,44 @@ export class ServerAuthStore {
       if (envUpdated) {
         await this.persist();
       }
+      this.logMissingAdminOnceIfNeeded();
       return;
     }
 
     // First-time initialization of the blob store
     this.syncEnvAdmin(false);
     await this.persist();
+    this.logMissingAdminOnceIfNeeded();
+  }
+
+  private logMissingAdminOnceIfNeeded(): void {
+    if (
+      !this.loggedMissingAdminNotice &&
+      !this.hasAnyAdmin() &&
+      !this.explicitSetupKey &&
+      process.env.NODE_ENV !== 'test'
+    ) {
+      this.loggedMissingAdminNotice = true;
+      if (!this.runtimeSetupKey) {
+        this.runtimeSetupKey = crypto.randomBytes(18).toString('base64url');
+      }
+      console.info(
+        `[TantanaVola] Mbola tsy misy mpitantana voafaritra. Ampidiro ADMIN_EMAIL sy ADMIN_PASSWORD na ampiasao ADMIN_SETUP_KEY.`
+      );
+    }
   }
 
   private syncEnvAdmin(writeImmediately: boolean): boolean {
     const rawEmail = process.env.ADMIN_EMAIL || '';
     const rawPass = process.env.ADMIN_PASSWORD || '';
-    if (!rawEmail && !rawPass) return false;
+    if (!rawEmail && !rawPass) {
+      this.envAdminConfigInvalid = false;
+      return false;
+    }
 
     const envEmail = normalizeEmail(rawEmail);
     if (!isValidEmail(envEmail) || !isStrongEnoughPassword(rawPass)) {
+      this.envAdminConfigInvalid = true;
       if (!this.warnedInvalidEnvAdmin) {
         this.warnedInvalidEnvAdmin = true;
         console.warn(
@@ -214,6 +250,7 @@ export class ServerAuthStore {
       }
       return false;
     }
+    this.envAdminConfigInvalid = false;
 
     const existing = this.findUserByEmail(envEmail);
     if (
@@ -268,6 +305,10 @@ export class ServerAuthStore {
       this.writeSyncAtomic(this.state);
     }
     return true;
+  }
+
+  hasEnvAdminConfigError(): boolean {
+    return this.envAdminConfigInvalid;
   }
 
   getSigningSecret(): string {

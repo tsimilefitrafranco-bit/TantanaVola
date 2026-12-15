@@ -292,12 +292,19 @@ export default function App() {
       }
 
       if (sessionRes.statusCode !== 0) {
+        const configErrNotice = statusRes.data?.envAdminConfigError
+          ? 'Fanamarihana: Tsy ara-dalàna ny ADMIN_EMAIL na ADMIN_PASSWORD ao amin’ny lohamilina (ilaina mailaka marina sy teny miafina 8+ tarehin-tsoratra).'
+          : undefined;
         await terminateSession(
           sessionRes.statusCode === 403
             ? sessionRes.messageMg || 'Voasakana na miandry fankatoavana ity kaonty ity.'
-            : sessionRes.statusCode >= 500 || sessionRes.statusCode === 404
-            ? 'Tsy afaka nanamarina ny kaonty tamin’ny lohamilina. Hamarino ny fiasan’ny lohamilina.'
-            : undefined
+            : sessionRes.statusCode >= 500 ||
+                sessionRes.statusCode === 404 ||
+                sessionRes.errorCode === 'INVALID_API_RESPONSE'
+            ? sessionRes.detail
+              ? `Tsy afaka nanamarina ny kaonty tamin’ny lohamilina (${sessionRes.detail}).`
+              : 'Tsy afaka nanamarina ny kaonty tamin’ny lohamilina. Hamarino ny fiasan’ny lohamilina.'
+            : configErrNotice
         );
         setBooting(false);
         return;

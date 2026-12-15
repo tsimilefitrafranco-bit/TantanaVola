@@ -11,6 +11,7 @@ export interface ApiResult<T = unknown> {
   statusCode: number;
   errorCode?: string;
   messageMg?: string;
+  detail?: string;
   data?: T;
 }
 
@@ -33,23 +34,55 @@ async function apiRequest<T>(
       credentials: 'include',
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
     const text = await res.text();
-    let parsed: Record<string, unknown> = {};
+    let parsed: Record<string, unknown> | null = null;
     try {
       parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {};
     } catch {
-      parsed = {};
+      parsed = null;
+    }
+
+    // If an /api/* endpoint returned HTML (e.g. SPA fallback when Netlify Functions are missing) or non-JSON
+    if (!parsed || (contentType.includes('text/html') && res.ok)) {
+      const snippet = text.replace(/\s+/g, ' ').trim().slice(0, 140);
+      const devDetail = `HTTP ${res.status} (${contentType || 'unknown'}): ${snippet || 'empty response'}`;
+      if (import.meta.env.DEV) {
+        console.error(`[TantanaVola API] ${method} ${url} returned non-JSON -> ${devDetail}`);
+      }
+      const mappedStatus = res.status === 200 ? 502 : res.status;
+      return {
+        ok: false,
+        statusCode: mappedStatus,
+        errorCode: res.status === 404 ? 'API_ENDPOINT_NOT_FOUND' : 'INVALID_API_RESPONSE',
+        detail: import.meta.env.DEV ? devDetail : undefined,
+        messageMg: import.meta.env.DEV
+          ? `Tsy nahazo valiny JSON avy amin’ny lohamilina (${devDetail}).`
+          : 'Tsy afaka nifandray tamin’ny lohamilina fanamarinana (tsy hita na tsy miasa ny sampana /api).',
+      };
     }
 
     if (!res.ok || parsed.ok === false) {
+      const serverDetail =
+        typeof parsed.detail === 'string'
+          ? parsed.detail
+          : `HTTP ${res.status}${typeof parsed.errorCode === 'string' ? ` (${parsed.errorCode})` : ''}`;
+      if (import.meta.env.DEV && res.status >= 500) {
+        console.error(`[TantanaVola API] ${method} ${url} failed -> ${serverDetail}`);
+      }
+      const baseMsg =
+        typeof parsed.messageMg === 'string'
+          ? parsed.messageMg
+          : 'Nisy olana ara-teknika tamin’ny lohamilina.';
       return {
         ok: false,
         statusCode: res.status,
         errorCode: typeof parsed.errorCode === 'string' ? parsed.errorCode : `HTTP_${res.status}`,
+        detail: import.meta.env.DEV ? serverDetail : undefined,
         messageMg:
-          typeof parsed.messageMg === 'string'
-            ? parsed.messageMg
-            : 'Nisy olana ara-teknika tamin’ny lohamilina.',
+          import.meta.env.DEV && res.status >= 500 && typeof parsed.detail === 'string'
+            ? `${baseMsg} [${parsed.detail}]`
+            : baseMsg,
       };
     }
 
@@ -59,18 +92,23 @@ async function apiRequest<T>(
       messageMg: typeof parsed.messageMg === 'string' ? parsed.messageMg : undefined,
       data: parsed as unknown as T,
     };
-  } catch {
+  } catch (err) {
+    const netDetail = err instanceof Error ? err.message : String(err);
+    if (import.meta.env.DEV) {
+      console.error(`[TantanaVola API] ${method} ${url} network error:`, netDetail);
+    }
     return {
       ok: false,
       statusCode: 0,
       errorCode: 'NETWORK_ERROR',
+      detail: import.meta.env.DEV ? netDetail : undefined,
       messageMg: 'Tsy afaka nifandray tamin’ny lohamilina (tsy misy aterineto).',
     };
   }
 }
 
 export async function fetchBootstrapStatus(): Promise<
-  ApiResult<{ needsAdminSetup: boolean }>
+  ApiResult<{ needsAdminSetup: boolean; envAdminConfigError?: boolean }>
 > {
   return apiRequest('/api/auth/bootstrap-status');
 }
