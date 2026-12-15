@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, ShieldCheck, ArrowRight } from 'lucide-react';
+import { Lock, LogOut, ShieldCheck, ArrowRight } from 'lucide-react';
 import type { CustomerConfig } from '../types/finance';
 import { checkPinRateLimit } from '../lib/security';
 
 interface PinGateProps {
   config: CustomerConfig;
   onUnlock: (pin: string) => Promise<{ ok: boolean; errorMg?: string }>;
+  onLogout?: () => void;
 }
 
-export const PinGate: React.FC<PinGateProps> = ({ config, onUnlock }) => {
+export const PinGate: React.FC<PinGateProps> = ({ config, onUnlock, onLogout }) => {
   const [pin, setPin] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -113,6 +114,17 @@ export const PinGate: React.FC<PinGateProps> = ({ config, onUnlock }) => {
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>
+
+        {onLogout && (
+          <button
+            type="button"
+            onClick={onLogout}
+            className="mt-3 tv-btn-secondary w-full text-xs"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            <span>Hivoaka amin’ny kaonty</span>
+          </button>
+        )}
 
         <div className="mt-5 flex items-center gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
           <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />

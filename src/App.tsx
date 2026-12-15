@@ -291,16 +291,18 @@ export default function App() {
         return;
       }
 
-      if (sessionRes.statusCode === 401 || sessionRes.statusCode === 403) {
+      if (sessionRes.statusCode !== 0) {
         await terminateSession(
           sessionRes.statusCode === 403
             ? sessionRes.messageMg || 'Voasakana na miandry fankatoavana ity kaonty ity.'
+            : sessionRes.statusCode >= 500 || sessionRes.statusCode === 404
+            ? 'Tsy afaka nanamarina ny kaonty tamin’ny lohamilina. Hamarino ny fiasan’ny lohamilina.'
             : undefined
         );
         setBooting(false);
         return;
       }
-      // Network unreachable (statusCode === 0) falls through to offline verification
+      // True network unreachable (statusCode === 0) falls through to offline verification
     }
 
     const offlineSession = await loadOfflineAuthSession();
@@ -1285,7 +1287,13 @@ export default function App() {
   }
 
   if (!unlocked && activeConfig.pinEnabled) {
-    return <PinGate config={activeConfig} onUnlock={handleUnlock} />;
+    return (
+      <PinGate
+        config={activeConfig}
+        onUnlock={handleUnlock}
+        onLogout={() => void handleLogout()}
+      />
+    );
   }
 
   const visibleNavItems =

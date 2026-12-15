@@ -6,10 +6,12 @@ import {
   Copy,
   Download,
   KeyRound,
+  PauseCircle,
   Plus,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   UserCheck,
   UserX,
   Wrench,
@@ -17,6 +19,7 @@ import {
 import type { AccountLicenseStatus, AdminCustomerItem } from '../types/finance';
 import {
   createAdminCustomer,
+  deleteAdminCustomer,
   generateCustomerResetToken,
   initCustomerGasDatabase,
   listAdminCustomers,
@@ -32,12 +35,14 @@ interface AdminViewProps {
 const STATUS_LABELS: Record<AccountLicenseStatus, string> = {
   active: 'Miasa (Nahazo alalana)',
   pending: 'Miandry fankatoavana',
+  suspended: 'Naato vetivety',
   revoked: 'Voasakana / Nesorina',
 };
 
 const STATUS_STYLES: Record<AccountLicenseStatus, string> = {
   active: 'border-emerald-200 bg-emerald-50 text-emerald-900',
   pending: 'border-amber-200 bg-amber-50 text-amber-900',
+  suspended: 'border-orange-200 bg-orange-50 text-orange-900',
   revoked: 'border-red-200 bg-red-50 text-red-800',
 };
 
@@ -77,9 +82,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
   } | null>(null);
   const [copiedReset, setCopiedReset] = useState(false);
 
-  // Code.gs viewer
+  // Code.gs viewer & inline delete confirmation
   const [showCodeGs, setShowCodeGs] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const loadCustomers = useCallback(async () => {
     setLoading(true);
@@ -105,6 +111,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
       total: onlyCustomers.length,
       active: onlyCustomers.filter((c) => c.status === 'active').length,
       pending: onlyCustomers.filter((c) => c.status === 'pending').length,
+      suspended: onlyCustomers.filter((c) => c.status === 'suspended').length,
       revoked: onlyCustomers.filter((c) => c.status === 'revoked').length,
     };
   }, [customers]);
@@ -189,13 +196,30 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
       return;
     }
     setCustomers((prev) => prev.map((x) => (x.id === c.id ? res.data!.customer : x)));
+    setConfirmDeleteId(null);
     setFeedback({
       ok: true,
       msg:
         status === 'active'
           ? `Nahazo alalana i ${c.fullName}.`
+          : status === 'suspended'
+          ? `Naato vetivety ny fidirana ho an’i ${c.fullName}.`
           : `Nosakanana ny fidirana ho an’i ${c.fullName}.`,
     });
+  };
+
+  const handleDeleteCustomer = async (c: AdminCustomerItem) => {
+    setBusyId(c.id);
+    setFeedback(null);
+    const res = await deleteAdminCustomer(c.id);
+    setBusyId(null);
+    setConfirmDeleteId(null);
+    if (!res.ok) {
+      setFeedback({ ok: false, msg: res.messageMg || 'Tsy tontosa ny famafana.' });
+      return;
+    }
+    setCustomers((prev) => prev.filter((x) => x.id !== c.id));
+    setFeedback({ ok: true, msg: `Voafafa ny kaontin’i ${c.fullName}.` });
   };
 
   const startEdit = (c: AdminCustomerItem) => {
@@ -322,7 +346,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
       </div>
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 sm:gap-4">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 sm:gap-4">
         <div className="tv-kpi-card">
           <p className="tv-kpi-label">Mpanjifa rehetra</p>
           <p className="mt-1.5 tv-kpi-value text-slate-900">{counts.total}</p>
@@ -332,10 +356,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
           <p className="mt-1.5 tv-kpi-value text-teal-800">{counts.active}</p>
         </div>
         <div className="tv-kpi-card">
-          <p className="tv-kpi-label">Miandry fankatoavana</p>
+          <p className="tv-kpi-label">Miandry</p>
           <p className="mt-1.5 tv-kpi-value text-amber-800">{counts.pending}</p>
         </div>
         <div className="tv-kpi-card">
+          <p className="tv-kpi-label">Naato</p>
+          <p className="mt-1.5 tv-kpi-value text-orange-800">{counts.suspended}</p>
+        </div>
+        <div className="tv-kpi-card col-span-2 sm:col-span-1">
           <p className="tv-kpi-label">Voasakana</p>
           <p className="mt-1.5 tv-kpi-value text-red-700">{counts.revoked}</p>
         </div>
@@ -451,6 +479,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
               >
                 <option value="active">Miasa (Nahazo alalana)</option>
                 <option value="pending">Miandry fankatoavana</option>
+                <option value="suspended">Naato vetivety</option>
                 <option value="revoked">Voasakana</option>
               </select>
             </div>
@@ -532,6 +561,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                 ['all', 'Rehetra'],
                 ['pending', 'Miandry'],
                 ['active', 'Miasa'],
+                ['suspended', 'Naato'],
                 ['revoked', 'Voasakana'],
               ] as const
             ).map(([k, label]) => (
@@ -617,15 +647,26 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                         </button>
                       )}
                       {!isSelf && c.status === 'active' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleChangeStatus(c, 'revoked')}
-                          className="tv-btn-danger min-h-[38px] px-3 text-xs"
-                        >
-                          <UserX className="h-3.5 w-3.5 shrink-0" />
-                          <span>Hanakatona</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleChangeStatus(c, 'suspended')}
+                            className="tv-btn-secondary min-h-[38px] px-3 text-xs border-orange-300 text-orange-800 hover:bg-orange-50"
+                          >
+                            <PauseCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span>Hampiato</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleChangeStatus(c, 'revoked')}
+                            className="tv-btn-danger min-h-[38px] px-3 text-xs"
+                          >
+                            <UserX className="h-3.5 w-3.5 shrink-0" />
+                            <span>Hanafoana</span>
+                          </button>
+                        </>
                       )}
                       <button
                         type="button"
@@ -645,6 +686,29 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                         <KeyRound className="h-3.5 w-3.5 shrink-0" />
                         <span>Hanavao teny miafina</span>
                       </button>
+                      {!isSelf && c.role !== 'admin' && c.status !== 'active' && (
+                        confirmDeleteId === c.id ? (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeleteCustomer(c)}
+                            className="tv-btn-danger min-h-[38px] px-3 text-xs"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>Hamafa tanteraka?</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setConfirmDeleteId(c.id)}
+                            className="tv-btn-secondary min-h-[38px] px-3 text-xs text-red-700 hover:bg-red-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                            <span>Fafao</span>
+                          </button>
+                        )
+                      )}
                     </div>
                   </div>
 

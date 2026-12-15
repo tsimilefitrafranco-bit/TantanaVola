@@ -15,7 +15,7 @@ import {
   verifyPasswordScrypt,
   verifySessionToken,
 } from './authCore.ts';
-import { ServerAuthStore } from './store.ts';
+import { type AuthBlobBackend, ServerAuthStore } from './store.ts';
 import {
   invalidateUserGasSession,
   proxyInitUserGas,
@@ -31,8 +31,10 @@ interface AuthenticatedRequest extends Request {
 }
 
 function isHttpsRequest(req: Request): boolean {
-  if (req.secure) return true;
-  const xfProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+  if (req.secure || req.protocol === 'https') return true;
+  const xfProto = String(
+    req.headers['x-forwarded-proto'] || req.headers['cloudfront-forwarded-proto'] || ''
+  ).toLowerCase();
   return xfProto.split(',')[0].trim() === 'https';
 }
 
@@ -79,7 +81,14 @@ function extractRequestToken(req: Request): string | null {
 }
 
 function resolveAppOrigin(req: Request): string {
-  const envUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  const envUrl = (
+    process.env.APP_URL ||
+    process.env.URL ||
+    process.env.DEPLOY_PRIME_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
   if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
   const proto = isHttpsRequest(req) ? 'https' : 'http';
   const host = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000')
@@ -118,24 +127,77 @@ async function sendRecoveryEmailIfConfigured(
 
 export interface CreateAppOptions {
   dataDir?: string;
+  adminSetupKey?: string;
+  serverless?: boolean;
+  getBlobBackend?: () => AuthBlobBackend | null;
 }
 
 export function createServerApp(options?: CreateAppOptions): {
   app: express.Express;
   store: ServerAuthStore;
 } {
-  const store = new ServerAuthStore(options?.dataDir);
+  const store = new ServerAuthStore({
+    dataDir: options?.dataDir,
+    adminSetupKey: options?.adminSetupKey,
+    serverless: options?.serverless,
+    getBlobBackend: options?.getBlobBackend,
+  });
   const app = express();
+  const bootstrapFailures = new Map<string, { count: number; lockedUntil?: number }>();
 
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '4mb' }));
 
-  // Baseline API security & cache headers
-  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
+  // Normalize direct Netlify Function invocation paths (/.netlify/functions/api/* -> /api/*)
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    if (req.url === '/.netlify/functions/api' || req.url.startsWith('/.netlify/functions/api?')) {
+      req.url = `/api${req.url.slice('/.netlify/functions/api'.length)}`;
+    } else if (req.url.startsWith('/.netlify/functions/api/')) {
+      req.url = `/api/${req.url.slice('/.netlify/functions/api/'.length)}`;
+    }
+    next();
+  });
+
+  const allowedOrigins = new Set(
+    String(process.env.CORS_ORIGIN || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+
+  // Baseline API security, optional strict CORS allowlist (never '*'), & no-store headers
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    const origin = req.headers.origin;
+    if (origin && allowedOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+      res.setHeader('Vary', 'Origin');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
     next();
+  });
+
+  // Ensure serverless/durable auth store is loaded & synced with env admin before handling /api requests
+  app.use('/api', async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      await store.ensureReady();
+      next();
+    } catch (err) {
+      console.error('Auth store readiness error:', err);
+      res.status(500).json({
+        ok: false,
+        errorCode: 'STORE_UNAVAILABLE',
+        messageMg: 'Nisy olana ara-teknika tamin’ny tahiry eo amin’ny lohamilina.',
+      });
+    }
   });
 
   // CSRF & Origin guard on mutating API endpoints
@@ -162,10 +224,23 @@ export function createServerApp(options?: CreateAppOptions): {
           .split(',')[0]
           .trim()
           .toLowerCase();
-        const envAppHost = process.env.APP_URL
-          ? new URL(process.env.APP_URL).host.toLowerCase()
-          : '';
-        if (originHost !== requestHost && (!envAppHost || originHost !== envAppHost)) {
+        const trustedHosts = new Set<string>();
+        if (requestHost) trustedHosts.add(requestHost);
+        for (const candidateUrl of [
+          process.env.APP_URL,
+          process.env.URL,
+          process.env.DEPLOY_PRIME_URL,
+          process.env.DEPLOY_URL,
+        ]) {
+          if (candidateUrl) {
+            try {
+              trustedHosts.add(new URL(candidateUrl).host.toLowerCase());
+            } catch {
+              // Ignore malformed URL env var
+            }
+          }
+        }
+        if (!trustedHosts.has(originHost) && !allowedOrigins.has(origin)) {
           res.status(403).json({
             ok: false,
             errorCode: 'ORIGIN_MISMATCH',
@@ -224,13 +299,25 @@ export function createServerApp(options?: CreateAppOptions): {
 
     if (user.status !== 'active') {
       clearSessionCookie(req, res);
+      const statusMeta: Record<string, { code: string; msg: string }> = {
+        pending: {
+          code: 'ACCOUNT_PENDING',
+          msg: 'Mbola miandry fanamarinana avy amin’ny mpitantana ny kaontinao.',
+        },
+        suspended: {
+          code: 'ACCOUNT_SUSPENDED',
+          msg: 'Naato vetivety ny fahazoan-dalana amin’ity kaonty ity. Mifandraisa amin’ny mpitantana.',
+        },
+        revoked: {
+          code: 'ACCOUNT_REVOKED',
+          msg: 'Voasakana na nesorina ny fahazoan-dalana amin’ity kaonty ity.',
+        },
+      };
+      const meta = statusMeta[user.status] || statusMeta.revoked;
       res.status(403).json({
         ok: false,
-        errorCode: user.status === 'pending' ? 'ACCOUNT_PENDING' : 'ACCOUNT_REVOKED',
-        messageMg:
-          user.status === 'pending'
-            ? 'Mbola miandry fanamarinana avy amin’ny mpitantana ny kaontinao.'
-            : 'Voasakana na nesorina ny fahazoan-dalana amin’ity kaonty ity.',
+        errorCode: meta.code,
+        messageMg: meta.msg,
       });
       return;
     }
@@ -271,7 +358,7 @@ export function createServerApp(options?: CreateAppOptions): {
     });
   });
 
-  // One-time first-run admin bootstrap (permanently disabled once an admin exists)
+  // One-time first-run admin bootstrap (strictly guarded by server-side ADMIN_SETUP_KEY + permanently locked once an admin exists)
   app.post('/api/auth/bootstrap-admin', async (req: Request, res: Response) => {
     if (!store.needsAdminSetup()) {
       res.status(403).json({
@@ -281,6 +368,34 @@ export function createServerApp(options?: CreateAppOptions): {
       });
       return;
     }
+
+    const clientIp = req.ip || 'unknown';
+    const rl = bootstrapFailures.get(clientIp);
+    const nowMs = Date.now();
+    if (rl?.lockedUntil && rl.lockedUntil > nowMs) {
+      res.status(429).json({
+        ok: false,
+        errorCode: 'RATE_LIMITED',
+        messageMg: 'Fanandramana diso matetika loatra. Andraso 5 minitra.',
+      });
+      return;
+    }
+
+    const setupKey = String(req.body?.setupKey || '');
+    if (!store.verifyAdminSetupKey(setupKey)) {
+      const nextCount = (rl && (!rl.lockedUntil || rl.lockedUntil <= nowMs) ? rl.count : 0) + 1;
+      bootstrapFailures.set(clientIp, {
+        count: nextCount,
+        lockedUntil: nextCount >= 5 ? nowMs + 5 * 60 * 1000 : undefined,
+      });
+      res.status(403).json({
+        ok: false,
+        errorCode: 'INVALID_SETUP_KEY',
+        messageMg: 'Diso na tsy ampy ny kaody fananganana mpitantana avy amin’ny lohamilina.',
+      });
+      return;
+    }
+
     const email = String(req.body?.email || '');
     const fullName = String(req.body?.fullName || '');
     const password = String(req.body?.password || '');
@@ -303,7 +418,8 @@ export function createServerApp(options?: CreateAppOptions): {
     }
 
     try {
-      const admin = await store.bootstrapInitialAdmin({ email, fullName, password });
+      const admin = await store.bootstrapInitialAdmin({ email, fullName, password, setupKey });
+      bootstrapFailures.delete(clientIp);
       const token = signSessionToken(
         { sub: admin.id, tv: admin.tokenVersion, role: admin.role },
         store.getSigningSecret()
@@ -315,7 +431,7 @@ export function createServerApp(options?: CreateAppOptions): {
       });
     } catch (err) {
       const code = err instanceof Error ? err.message : 'BOOTSTRAP_FAILED';
-      res.status(code === 'ALREADY_BOOTSTRAPPED' ? 403 : 400).json({
+      res.status(code === 'ALREADY_BOOTSTRAPPED' || code === 'INVALID_SETUP_KEY' ? 403 : 400).json({
         ok: false,
         errorCode: code,
         messageMg: 'Tsy afaka namorona ny kaonty mpitantana.',
@@ -446,13 +562,25 @@ export function createServerApp(options?: CreateAppOptions): {
 
     if (user.status !== 'active') {
       clearSessionCookie(req, res);
+      const statusMeta: Record<string, { code: string; msg: string }> = {
+        pending: {
+          code: 'ACCOUNT_PENDING',
+          msg: 'Mbola tsy nankatoavina ny kaontinao. Andraso ny fanamafisan’ny mpitantana aorian’ny fividianana.',
+        },
+        suspended: {
+          code: 'ACCOUNT_SUSPENDED',
+          msg: 'Naato vetivety ity kaonty ity. Mifandraisa amin’ny mpitantana.',
+        },
+        revoked: {
+          code: 'ACCOUNT_REVOKED',
+          msg: 'Voasakana na nesorina ny fahazoan-dalana amin’ity kaonty ity.',
+        },
+      };
+      const meta = statusMeta[user.status] || statusMeta.revoked;
       res.status(403).json({
         ok: false,
-        errorCode: user.status === 'pending' ? 'ACCOUNT_PENDING' : 'ACCOUNT_REVOKED',
-        messageMg:
-          user.status === 'pending'
-            ? 'Mbola tsy nankatoavina ny kaontinao. Andraso ny fanamafisan’ny mpitantana aorian’ny fividianana.'
-            : 'Voasakana na nesorina ny fahazoan-dalana amin’ity kaonty ity.',
+        errorCode: meta.code,
+        messageMg: meta.msg,
       });
       return;
     }
@@ -645,7 +773,9 @@ export function createServerApp(options?: CreateAppOptions): {
     const password = String(req.body?.password || '');
     const statusRaw = String(req.body?.status || 'active');
     const status: AccountLicenseStatus =
-      statusRaw === 'pending' || statusRaw === 'revoked' ? statusRaw : 'active';
+      statusRaw === 'pending' || statusRaw === 'suspended' || statusRaw === 'revoked'
+        ? statusRaw
+        : 'active';
     const webAppUrl = String(req.body?.webAppUrl || '');
     const spreadsheetId = String(req.body?.spreadsheetId || '');
     const gasCustomerId = req.body?.gasCustomerId ? String(req.body.gasCustomerId) : undefined;
@@ -710,6 +840,7 @@ export function createServerApp(options?: CreateAppOptions): {
         nextStatus !== undefined &&
         nextStatus !== 'active' &&
         nextStatus !== 'pending' &&
+        nextStatus !== 'suspended' &&
         nextStatus !== 'revoked'
       ) {
         res.status(400).json({ ok: false, errorCode: 'INVALID_STATUS', messageMg: 'Sata tsy ara-dalàna.' });
@@ -760,6 +891,33 @@ export function createServerApp(options?: CreateAppOptions): {
               : 'Tsy tontosa ny fanavaozana.',
         });
       }
+    }
+  );
+
+  app.delete(
+    '/api/admin/customers/:id',
+    requireAdmin,
+    async (req: AuthenticatedRequest, res: Response) => {
+      const targetId = String(req.params.id || '');
+      const existing = store.findUserById(targetId);
+      if (!existing) {
+        res.status(404).json({ ok: false, errorCode: 'NOT_FOUND', messageMg: 'Tsy hita ny mpanjifa.' });
+        return;
+      }
+      if (existing.role === 'admin' || existing.id === req.authUser!.id) {
+        res.status(400).json({
+          ok: false,
+          errorCode: 'CANNOT_DELETE_ADMIN',
+          messageMg: 'Tsy azo fafana ny kaonty mpitantana.',
+        });
+        return;
+      }
+      const deleted = await store.deleteCustomerUser(targetId);
+      invalidateUserGasSession(targetId);
+      res.json({
+        ok: deleted,
+        messageMg: deleted ? 'Voafafa ny kaontin’ny mpanjifa.' : 'Tsy hita ny mpanjifa.',
+      });
     }
   );
 

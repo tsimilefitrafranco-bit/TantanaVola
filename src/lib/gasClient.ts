@@ -10,6 +10,8 @@ export interface GasApiResponse<T = unknown> {
   authRevoked?: boolean;
 }
 
+const API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
 async function callProtectedSyncEndpoint<T>(
   endpoint: '/api/sync/ping' | '/api/sync/pull' | '/api/sync/batch',
   body: Record<string, unknown> = {}
@@ -18,7 +20,7 @@ async function callProtectedSyncEndpoint<T>(
   const timeoutId = controller ? setTimeout(() => controller.abort(), 20000) : null;
 
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetch(API_BASE ? `${API_BASE}${endpoint}` : endpoint, {
       method: 'POST',
       credentials: 'include',
       headers: {

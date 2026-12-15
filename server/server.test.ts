@@ -16,8 +16,9 @@ test('full backend access control, customer approval, data isolation, revocation
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tantanavola-srv-test-'));
   const originalFetch = globalThis.fetch;
   const outboundGasTargets: string[] = [];
+  const testSetupKey = 'TestSetupKey!2026';
   const server = await new Promise<http.Server>((resolve) => {
-    const { app } = createServerApp({ dataDir: tmpDir });
+    const { app } = createServerApp({ dataDir: tmpDir, adminSetupKey: testSetupKey });
     const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
   });
 
@@ -67,9 +68,41 @@ test('full backend access control, customer approval, data isolation, revocation
     });
     assert.equal(csrfBlocked.status, 403);
 
-    // 2. Initial admin bootstrap succeeds once, then locks permanently
+    // 2. Nonexistent account (e.g. arbitrary email/password) MUST be rejected with 401
+    const unknownLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'mail@mail.mail', password: 'AnyPassword!123' },
+    });
+    assert.equal(unknownLogin.status, 401);
+    assert.equal(unknownLogin.json.errorCode, 'INVALID_CREDENTIALS');
+    assert.equal(extractCookieValue(unknownLogin.setCookie), null);
+
+    // 3. Initial admin bootstrap MUST fail without valid setupKey, succeeds once with valid key, then locks permanently
     const bootStatus = await api('/api/auth/bootstrap-status');
     assert.equal(bootStatus.json.needsAdminSetup, true);
+
+    const bootMissingKey = await api('/api/auth/bootstrap-admin', {
+      method: 'POST',
+      body: {
+        email: 'intruder@example.com',
+        fullName: 'Tsiory',
+        password: 'IntruderPassword!1',
+      },
+    });
+    assert.equal(bootMissingKey.status, 403);
+    assert.equal(bootMissingKey.json.errorCode, 'INVALID_SETUP_KEY');
+
+    const bootWrongKey = await api('/api/auth/bootstrap-admin', {
+      method: 'POST',
+      body: {
+        email: 'intruder@example.com',
+        fullName: 'Tsiory',
+        password: 'IntruderPassword!1',
+        setupKey: 'wrong-key-123',
+      },
+    });
+    assert.equal(bootWrongKey.status, 403);
+    assert.equal(bootWrongKey.json.errorCode, 'INVALID_SETUP_KEY');
 
     const boot1 = await api('/api/auth/bootstrap-admin', {
       method: 'POST',
@@ -77,6 +110,7 @@ test('full backend access control, customer approval, data isolation, revocation
         email: 'admin@tantanavola.mg',
         fullName: 'Mpitantana Fototra',
         password: 'AdminPassword!2026',
+        setupKey: testSetupKey,
       },
     });
     assert.equal(boot1.status, 201);
@@ -89,6 +123,7 @@ test('full backend access control, customer approval, data isolation, revocation
         email: 'attacker@evil.com',
         fullName: 'Attacker',
         password: 'AttackerPassword!1',
+        setupKey: testSetupKey,
       },
     });
     assert.equal(boot2.status, 403);
@@ -205,7 +240,31 @@ test('full backend access control, customer approval, data isolation, revocation
       `Expected only CUST_A_SCRIPT, got: ${outboundGasTargets.join(', ')}`
     );
 
-    // 6. Admin revokes Customer A -> existing session cookie A is immediately rejected (403)
+    // Wrong password for existing user MUST be rejected with 401
+    const wrongPassA = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'cust-a@example.mg', password: 'WrongPassword!999' },
+    });
+    assert.equal(wrongPassA.status, 401);
+    assert.equal(wrongPassA.json.errorCode, 'INVALID_CREDENTIALS');
+    assert.equal(extractCookieValue(wrongPassA.setCookie), null);
+
+    // 6. Admin suspends Customer A -> existing session rejected AND login fails with ACCOUNT_SUSPENDED
+    const suspendA = await api(`/api/admin/customers/${custAId}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'suspended' },
+    });
+    assert.equal(suspendA.status, 200);
+    assert.ok([401, 403].includes((await api('/api/auth/me', { cookie: cookieA })).status));
+    const suspendedLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'cust-a@example.mg', password: 'CustomerA!2026' },
+    });
+    assert.equal(suspendedLogin.status, 403);
+    assert.equal(suspendedLogin.json.errorCode, 'ACCOUNT_SUSPENDED');
+
+    // Admin revokes Customer A -> existing session cookie A is immediately rejected (403)
     const revokeA = await api(`/api/admin/customers/${custAId}`, {
       method: 'PATCH',
       cookie: adminCookie,
@@ -286,11 +345,31 @@ test('full backend access control, customer approval, data isolation, revocation
     assert.equal(logoutRes.status, 200);
     assert.equal((await api('/api/auth/me', { cookie: cookieA3 })).status, 401);
 
-    // 9. Verify plaintext password is NEVER stored on disk in auth-store.json
+    // 9. Admin can delete non-admin customer account (blocks admin deletion)
+    const deleteAdminBlocked = await api(
+      `/api/admin/customers/${String((boot1.json.user as { id: string }).id)}`,
+      { method: 'DELETE', cookie: adminCookie, body: {} }
+    );
+    assert.equal(deleteAdminBlocked.status, 400);
+
+    const deleteCustB = await api(`/api/admin/customers/${custBId}`, {
+      method: 'DELETE',
+      cookie: adminCookie,
+      body: {},
+    });
+    assert.equal(deleteCustB.status, 200);
+    const deletedBLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'cust-b@example.mg', password: 'CustomerB!2026' },
+    });
+    assert.equal(deletedBLogin.status, 401);
+
+    // 10. Verify plaintext password is NEVER stored on disk in auth-store.json
     const rawDisk = fs.readFileSync(path.join(tmpDir, 'auth-store.json'), 'utf8');
     assert.equal(rawDisk.includes('AdminPassword!2026'), false);
     assert.equal(rawDisk.includes('CustomerA_New!2026'), false);
     assert.equal(rawDisk.includes('CustomerB!2026'), false);
+    assert.equal(rawDisk.includes(testSetupKey), false);
   } finally {
     globalThis.fetch = originalFetch;
     await new Promise<void>((resolve) => server.close(() => resolve()));

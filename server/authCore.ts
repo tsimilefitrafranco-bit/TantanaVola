@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 
 export type UserRole = 'admin' | 'customer';
-export type AccountLicenseStatus = 'pending' | 'active' | 'revoked';
+export type AccountLicenseStatus = 'pending' | 'active' | 'suspended' | 'revoked';
 
 export interface ServerUserRecord {
   id: string;

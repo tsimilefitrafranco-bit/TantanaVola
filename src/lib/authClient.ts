@@ -1,5 +1,11 @@
 import type { AdminCustomerItem, AuthenticatedUser, AccountLicenseStatus } from '../types/finance';
 
+const API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
+
+function buildApiUrl(path: string): string {
+  return API_BASE ? `${API_BASE}${path}` : path;
+}
+
 export interface ApiResult<T = unknown> {
   ok: boolean;
   statusCode: number;
@@ -21,7 +27,7 @@ async function apiRequest<T>(
   }
 
   try {
-    const res = await fetch(url, {
+    const res = await fetch(buildApiUrl(url), {
       method,
       headers,
       credentials: 'include',
@@ -73,6 +79,7 @@ export async function bootstrapAdminAccount(params: {
   email: string;
   fullName: string;
   password: string;
+  setupKey: string;
 }): Promise<ApiResult<{ user: AuthenticatedUser }>> {
   return apiRequest('/api/auth/bootstrap-admin', { method: 'POST', body: params });
 }
@@ -177,6 +184,13 @@ export async function testCustomerGasConnection(id: string): Promise<ApiResult> 
 export async function initCustomerGasDatabase(id: string): Promise<ApiResult> {
   return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}/init-gas`, {
     method: 'POST',
+    body: {},
+  });
+}
+
+export async function deleteAdminCustomer(id: string): Promise<ApiResult> {
+  return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
     body: {},
   });
 }

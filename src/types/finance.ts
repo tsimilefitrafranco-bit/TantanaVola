@@ -10,7 +10,7 @@ export type AppSection =
   | 'admin';
 
 export type UserRole = 'admin' | 'customer';
-export type AccountLicenseStatus = 'pending' | 'active' | 'revoked';
+export type AccountLicenseStatus = 'pending' | 'active' | 'suspended' | 'revoked';
 
 export interface AuthenticatedUser {
   id: string;

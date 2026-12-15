@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   type AccountLicenseStatus,
@@ -16,42 +17,111 @@ import {
   isValidEmail,
   normalizeEmail,
   sha256Hex,
+  verifyPasswordScrypt,
 } from './authCore.ts';
 
-interface PersistedStoreShape {
+export interface PersistedStoreShape {
   version: 1;
   signingSecret: string;
   users: Record<string, ServerUserRecord>;
   resetTokens: PasswordResetRecord[];
 }
 
+export interface AuthBlobBackend {
+  read(): Promise<PersistedStoreShape | null>;
+  write(state: PersistedStoreShape): Promise<void>;
+}
+
+export interface ServerAuthStoreOptions {
+  dataDir?: string;
+  adminSetupKey?: string;
+  serverless?: boolean;
+  getBlobBackend?: () => AuthBlobBackend | null;
+}
+
 export class ServerAuthStore {
-  private readonly filePath: string;
+  private filePath: string;
   private state: PersistedStoreShape;
   private writeChain: Promise<void> = Promise.resolve();
+  private readonly runtimeSetupKey: string;
+  private readonly getBlobBackend?: () => AuthBlobBackend | null;
+  private warnedInvalidEnvAdmin = false;
 
-  constructor(dataDir?: string) {
-    const resolvedDir = path.resolve(dataDir || process.env.DATA_DIR || './data');
-    if (!fs.existsSync(resolvedDir)) {
-      fs.mkdirSync(resolvedDir, { recursive: true, mode: 0o700 });
-    }
-    this.filePath = path.join(resolvedDir, 'auth-store.json');
+  constructor(
+    dataDirOrOptions?: string | ServerAuthStoreOptions,
+    adminSetupKeyOverride?: string
+  ) {
+    const opts: ServerAuthStoreOptions =
+      typeof dataDirOrOptions === 'string'
+        ? { dataDir: dataDirOrOptions, adminSetupKey: adminSetupKeyOverride }
+        : dataDirOrOptions ?? {};
+
+    this.getBlobBackend = opts.getBlobBackend;
+
+    const isServerless =
+      Boolean(opts.serverless) ||
+      process.env.NETLIFY === 'true' ||
+      Boolean(process.env.AWS_LAMBDA_FUNCTION_NAME);
+
+    const explicitDir = opts.dataDir || process.env.DATA_DIR;
+    const preferredDir = explicitDir
+      ? path.resolve(explicitDir)
+      : isServerless
+      ? path.join(os.tmpdir(), 'tantanavola-data')
+      : path.resolve('./data');
+
+    this.filePath = path.join(this.ensureWritableDir(preferredDir), 'auth-store.json');
     this.state = this.loadFromDisk();
-    this.syncEnvAdmin();
+    this.syncEnvAdmin(true);
+
+    const envKey = (opts.adminSetupKey ?? process.env.ADMIN_SETUP_KEY ?? '').trim();
+    if (!this.hasAnyAdmin()) {
+      this.runtimeSetupKey = envKey || crypto.randomBytes(18).toString('base64url');
+      if (!envKey && !opts.adminSetupKey && process.env.NODE_ENV !== 'test') {
+        console.info(
+          `[TantanaVola] Mbola tsy misy mpitantana voafaritra. Ampidiro ADMIN_EMAIL sy ADMIN_PASSWORD na ampiasao ity ADMIN_SETUP_KEY tokana ity: ${this.runtimeSetupKey}`
+        );
+      }
+    } else {
+      this.runtimeSetupKey = envKey;
+    }
+  }
+
+  private ensureWritableDir(targetDir: string): string {
+    try {
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+      }
+      fs.accessSync(targetDir, fs.constants.W_OK);
+      return targetDir;
+    } catch {
+      const tmpFallback = path.join(os.tmpdir(), 'tantanavola-data');
+      if (!fs.existsSync(tmpFallback)) {
+        fs.mkdirSync(tmpFallback, { recursive: true, mode: 0o700 });
+      }
+      return tmpFallback;
+    }
+  }
+
+  private normalizeShape(parsed: Partial<PersistedStoreShape> | null | undefined): PersistedStoreShape | null {
+    if (!parsed || !parsed.users || typeof parsed.signingSecret !== 'string') {
+      return null;
+    }
+    return {
+      version: 1,
+      signingSecret: parsed.signingSecret,
+      users: parsed.users,
+      resetTokens: Array.isArray(parsed.resetTokens) ? parsed.resetTokens : [],
+    };
   }
 
   private loadFromDisk(): PersistedStoreShape {
     if (fs.existsSync(this.filePath)) {
       try {
         const raw = fs.readFileSync(this.filePath, 'utf8');
-        const parsed = JSON.parse(raw) as Partial<PersistedStoreShape>;
-        if (parsed && parsed.users && typeof parsed.signingSecret === 'string') {
-          return {
-            version: 1,
-            signingSecret: parsed.signingSecret,
-            users: parsed.users,
-            resetTokens: Array.isArray(parsed.resetTokens) ? parsed.resetTokens : [],
-          };
+        const parsed = this.normalizeShape(JSON.parse(raw) as Partial<PersistedStoreShape>);
+        if (parsed) {
+          return parsed;
         }
       } catch (err) {
         console.error('Failed to parse auth store, initializing clean store:', err);
@@ -68,32 +138,94 @@ export class ServerAuthStore {
   }
 
   private writeSyncAtomic(data: PersistedStoreShape): void {
-    const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
-    fs.renameSync(tmp, this.filePath);
     try {
-      fs.chmodSync(this.filePath, 0o600);
-    } catch {
-      // Ignore chmod issues on unsupported filesystems
+      const tmp = `${this.filePath}.${process.pid}.${Date.now()}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+      fs.renameSync(tmp, this.filePath);
+      try {
+        fs.chmodSync(this.filePath, 0o600);
+      } catch {
+        // Ignore chmod issues on unsupported filesystems
+      }
+    } catch (err) {
+      // Ignore write failure on read-only serverless root when blob storage is used
+      if (!this.getBlobBackend) {
+        throw err;
+      }
     }
   }
 
   private persist(): Promise<void> {
     const snapshot = structuredClone(this.state);
-    this.writeChain = this.writeChain.then(() => {
-      this.writeSyncAtomic(snapshot);
-    });
+    this.writeChain = this.writeChain
+      .catch(() => undefined)
+      .then(async () => {
+        this.writeSyncAtomic(snapshot);
+        const blobBackend = this.getBlobBackend?.();
+        if (blobBackend) {
+          await blobBackend.write(snapshot);
+        }
+      });
     return this.writeChain;
   }
 
-  private syncEnvAdmin(): void {
-    const envEmail = normalizeEmail(process.env.ADMIN_EMAIL || '');
-    const envPass = process.env.ADMIN_PASSWORD || '';
-    if (!envEmail || !envPass) return;
-    if (!isValidEmail(envEmail) || !isStrongEnoughPassword(envPass)) return;
+  /**
+   * Synchronizes state with external durable blob storage (e.g. Netlify Blobs)
+   * and applies server-only ADMIN_EMAIL / ADMIN_PASSWORD environment variables.
+   */
+  async ensureReady(): Promise<void> {
+    const blobBackend = this.getBlobBackend?.();
+    if (!blobBackend) {
+      if (this.syncEnvAdmin(false)) {
+        await this.persist();
+      }
+      return;
+    }
+
+    const remoteRaw = await blobBackend.read();
+    const remote = this.normalizeShape(remoteRaw);
+    if (remote) {
+      this.state = remote;
+      const envUpdated = this.syncEnvAdmin(false);
+      this.writeSyncAtomic(this.state);
+      if (envUpdated) {
+        await this.persist();
+      }
+      return;
+    }
+
+    // First-time initialization of the blob store
+    this.syncEnvAdmin(false);
+    await this.persist();
+  }
+
+  private syncEnvAdmin(writeImmediately: boolean): boolean {
+    const rawEmail = process.env.ADMIN_EMAIL || '';
+    const rawPass = process.env.ADMIN_PASSWORD || '';
+    if (!rawEmail && !rawPass) return false;
+
+    const envEmail = normalizeEmail(rawEmail);
+    if (!isValidEmail(envEmail) || !isStrongEnoughPassword(rawPass)) {
+      if (!this.warnedInvalidEnvAdmin) {
+        this.warnedInvalidEnvAdmin = true;
+        console.warn(
+          '[TantanaVola] ADMIN_EMAIL na ADMIN_PASSWORD tsy ara-dalàna (ilaina adiresy mailaka marina sy teny miafina 8+ tarehin-tsoratra).'
+        );
+      }
+      return false;
+    }
 
     const existing = this.findUserByEmail(envEmail);
-    const { hash, salt } = hashPasswordScrypt(envPass);
+    if (
+      existing &&
+      existing.role === 'admin' &&
+      existing.status === 'active' &&
+      verifyPasswordScrypt(rawPass, existing.passwordSalt, existing.passwordHash)
+    ) {
+      return false;
+    }
+
+    const { hash, salt } = hashPasswordScrypt(rawPass);
     const now = new Date().toISOString();
 
     if (existing) {
@@ -103,6 +235,8 @@ export class ServerAuthStore {
       existing.passwordSalt = salt;
       existing.activatedAt = existing.activatedAt || now;
       existing.revokedAt = undefined;
+      existing.failedLoginAttempts = 0;
+      existing.lockedUntil = undefined;
       existing.updatedAt = now;
     } else {
       const id = `adm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
@@ -117,7 +251,7 @@ export class ServerAuthStore {
         purchaseType: 'one_time',
         passwordHash: hash,
         passwordSalt: salt,
-        gasCustomerId: `tv-${id}`,
+        gasCustomerId: `tv_${id}`,
         webAppUrl: '',
         spreadsheetId: '',
         gasPinHash: hashGasPinCompat(gasSecret, gasSalt),
@@ -129,7 +263,11 @@ export class ServerAuthStore {
         updatedAt: now,
       };
     }
-    this.writeSyncAtomic(this.state);
+
+    if (writeImmediately) {
+      this.writeSyncAtomic(this.state);
+    }
+    return true;
   }
 
   getSigningSecret(): string {
@@ -169,13 +307,27 @@ export class ServerAuthStore {
     return set;
   }
 
+  verifyAdminSetupKey(candidate: string): boolean {
+    const activeKey = (this.runtimeSetupKey || process.env.ADMIN_SETUP_KEY || '').trim();
+    if (!this.needsAdminSetup() || !activeKey || typeof candidate !== 'string') {
+      return false;
+    }
+    const clean = candidate.trim();
+    if (!clean) return false;
+    return constantTimeEqualHex(sha256Hex(clean), sha256Hex(activeKey));
+  }
+
   async bootstrapInitialAdmin(params: {
     email: string;
     fullName: string;
     password: string;
+    setupKey: string;
   }): Promise<ServerUserRecord> {
     if (this.hasAnyAdmin()) {
       throw new Error('ALREADY_BOOTSTRAPPED');
+    }
+    if (!this.verifyAdminSetupKey(params.setupKey)) {
+      throw new Error('INVALID_SETUP_KEY');
     }
     return this.createUserInternal({
       email: params.email,
@@ -320,8 +472,10 @@ export class ServerAuthStore {
       if (patch.status === 'active') {
         user.activatedAt = now;
         user.revokedAt = undefined;
-      } else if (patch.status === 'revoked') {
+      } else if (patch.status === 'suspended' || patch.status === 'revoked') {
         user.revokedAt = now;
+        user.tokenVersion += 1;
+      } else if (patch.status === 'pending') {
         user.tokenVersion += 1;
       }
     }
@@ -347,6 +501,15 @@ export class ServerAuthStore {
     user.updatedAt = now;
     await this.persist();
     return user;
+  }
+
+  async deleteCustomerUser(id: string): Promise<boolean> {
+    const existing = this.state.users[id];
+    if (!existing || existing.role === 'admin') return false;
+    delete this.state.users[id];
+    this.state.resetTokens = this.state.resetTokens.filter((rt) => rt.userId !== id);
+    await this.persist();
+    return true;
   }
 
   async createPasswordResetToken(

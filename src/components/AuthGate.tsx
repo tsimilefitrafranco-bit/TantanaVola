@@ -27,7 +27,7 @@ interface AuthGateProps {
   onAdminBootstrapped: (user: AuthenticatedUser) => Promise<void>;
 }
 
-type AuthScreenMode = 'login' | 'register' | 'forgot' | 'reset';
+type AuthScreenMode = 'login' | 'register' | 'forgot' | 'reset' | 'admin_setup';
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   isOnline,
@@ -42,6 +42,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   );
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
+  const [setupKey, setSetupKey] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [resetToken, setResetToken] = useState(initialResetToken || '');
@@ -69,6 +70,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setSuccessMsg(null);
     setPassword('');
     setConfirmPassword('');
+    if (next !== 'admin_setup') {
+      setSetupKey('');
+    }
   };
 
   const handleAdminSetupSubmit = async (e: React.FormEvent) => {
@@ -76,6 +80,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     setErrorMsg(null);
     setSuccessMsg(null);
 
+    if (!setupKey.trim()) {
+      setErrorMsg('Ampidiro ny kaody fananganana mpitantana avy amin’ny lohamilina.');
+      return;
+    }
     if (!email.trim() || !fullName.trim()) {
       setErrorMsg('Ampidiro ny anarana sy ny adiresy mailaka mpitantana.');
       return;
@@ -94,6 +102,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       email: email.trim(),
       fullName: fullName.trim(),
       password,
+      setupKey: setupKey.trim(),
     });
     setBusy(false);
 
@@ -283,13 +292,38 @@ export const AuthGate: React.FC<AuthGateProps> = ({
             </div>
           )}
 
-          {needsAdminSetup ? (
+          {mode === 'admin_setup' && needsAdminSetup ? (
             <form onSubmit={handleAdminSetupSubmit} className="space-y-4">
+              <button
+                type="button"
+                onClick={() => switchMode('login')}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 py-1"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Hiverina amin’ny fidirana</span>
+              </button>
+
               <div className="rounded-lg border border-teal-200 bg-teal-50/70 p-3 text-xs text-teal-900 space-y-1">
-                <p className="font-semibold">Fananganana ny kaonty mpitantana voalohany</p>
-                <p className="text-teal-800">
-                  Mbola tsy misy mpitantana ao amin’ny rafitra. Mamorona kaonty mpitantana tokana hitantanana ny mpanjifa nahazo alalana.
+                <p className="font-semibold">Fananganana mpitantana fototra (mila kaody lohamilina)</p>
+                <p className="text-teal-800 break-words">
+                  Ny tompon’ny lohamilina manana ny <span className="font-mono font-semibold">ADMIN_SETUP_KEY</span> ihany no afaka mamorona ny kaonty mpitantana voalohany.
                 </p>
+              </div>
+
+              <div className="min-w-0">
+                <label htmlFor="setup-key" className="block text-xs font-medium text-slate-700">
+                  Kaody fananganana avy amin’ny lohamilina (ADMIN_SETUP_KEY)
+                </label>
+                <input
+                  id="setup-key"
+                  type="password"
+                  required
+                  autoComplete="off"
+                  value={setupKey}
+                  onChange={(e) => setSetupKey(e.target.value)}
+                  placeholder="Ampidiro ny kaody avy amin’ny lohamilina"
+                  className="tv-input font-mono text-xs"
+                />
               </div>
 
               <div className="min-w-0">
@@ -661,6 +695,21 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     <span>{busy ? 'Manova...' : 'Tehirizo ny teny miafina vaovao'}</span>
                   </button>
                 </form>
+              )}
+
+              {needsAdminSetup && mode === 'login' && (
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 space-y-2">
+                  <p className="leading-relaxed break-words">
+                    Mbola tsy misy mpitantana voafaritra ao amin’ny lohamilina. Ampidiro <span className="font-mono">ADMIN_EMAIL</span> sy <span className="font-mono">ADMIN_PASSWORD</span> eo amin’ny lohamilina, na ampiasao ny kaody fananganana tokana.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('admin_setup')}
+                    className="text-xs font-semibold text-teal-800 hover:underline py-0.5 text-left"
+                  >
+                    Fananganana mpitantana (mila kaody lohamilina)
+                  </button>
+                </div>
               )}
             </>
           )}
