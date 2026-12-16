@@ -41,6 +41,7 @@ export function createEmptyLedger(fullName = 'Mpandrindra vola'): LedgerData {
     incomes: [],
     expenses: [],
     receivables: [],
+    ordinaryReceivables: [],
     debts: [],
     repayments: [],
     savingsGoals: [],

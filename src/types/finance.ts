@@ -250,6 +250,28 @@ export interface ReceivableRecord {
   updatedAt: string;
 }
 
+export type OrdinaryExpenseCategory =
+  | 'rent'
+  | 'electricity'
+  | 'water'
+  | 'internet'
+  | 'school'
+  | 'other';
+
+export type OrdinaryExpenseStatus = 'unpaid' | 'collected' | 'paid';
+
+export interface OrdinaryReceivableRecord {
+  id: string;
+  title: string;
+  category: OrdinaryExpenseCategory;
+  amount: number;
+  dueDate: string;
+  status: OrdinaryExpenseStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface DebtRecord {
   id: string;
   creditorName: string;
@@ -389,6 +411,7 @@ export type SyncEntity =
   | 'incomes'
   | 'expenses'
   | 'receivables'
+  | 'ordinaryReceivables'
   | 'debts'
   | 'repayments'
   | 'savingsGoals'
@@ -439,6 +462,7 @@ export interface LedgerData {
   incomes: IncomeRecord[];
   expenses: ExpenseRecord[];
   receivables: ReceivableRecord[];
+  ordinaryReceivables?: OrdinaryReceivableRecord[];
   debts: DebtRecord[];
   repayments: RepaymentRecord[];
   savingsGoals: SavingsGoal[];

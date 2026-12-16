@@ -28,6 +28,7 @@ import type {
   IncomeRecord,
   LedgerData,
   NotificationSettings,
+  OrdinaryReceivableRecord,
   OverviewPeriod,
   ReceivableRecord,
   RepaymentRecord,
@@ -872,6 +873,36 @@ export default function App() {
     showToast('Voarakitra ny famerenana vola.');
   };
 
+  const handleSaveOrdinaryReceivable = (item: OrdinaryReceivableRecord) => {
+    commitLedgerMutation(
+      (prev) => {
+        const list = prev.ordinaryReceivables ?? [];
+        const exists = list.some((o) => o.id === item.id);
+        return {
+          ...prev,
+          ordinaryReceivables: exists
+            ? list.map((o) => (o.id === item.id ? item : o))
+            : [item, ...list],
+        };
+      },
+      [buildSyncOp('ordinaryReceivables', 'upsert', item.id, item)]
+    );
+    showToast('Voatahiry ny fandaniana tsotra.');
+  };
+
+  const handleDeleteOrdinaryReceivable = (id: string) => {
+    const nowIso = new Date().toISOString();
+    commitLedgerMutation(
+      (prev) => ({
+        ...prev,
+        ordinaryReceivables: (prev.ordinaryReceivables ?? []).filter((o) => o.id !== id),
+        tombstones: { ...(prev.tombstones ?? {}), [`ordinaryReceivables:${id}`]: nowIso },
+      }),
+      [buildSyncOp('ordinaryReceivables', 'delete', id)]
+    );
+    showToast('Voafafa ny fandaniana tsotra.');
+  };
+
   // Expenses & Debts Handlers
   const handleSaveExpense = (exp: ExpenseRecord) => {
     commitLedgerMutation(
@@ -1329,6 +1360,9 @@ export default function App() {
         incomes: Array.isArray(raw.incomes) ? raw.incomes : [],
         expenses: Array.isArray(raw.expenses) ? raw.expenses : [],
         receivables: Array.isArray(raw.receivables) ? raw.receivables : [],
+        ordinaryReceivables: Array.isArray(raw.ordinaryReceivables)
+          ? raw.ordinaryReceivables
+          : [],
         debts: Array.isArray(raw.debts) ? raw.debts : [],
         repayments: Array.isArray(raw.repayments) ? raw.repayments : [],
         savingsGoals: Array.isArray(raw.savingsGoals) ? raw.savingsGoals : [],
@@ -1662,11 +1696,14 @@ export default function App() {
           {section === 'receivables' && (
             <ReceivablesView
               receivables={ledger.receivables}
+              ordinaryReceivables={ledger.ordinaryReceivables ?? []}
               repayments={ledger.repayments}
               accounts={ledger.accounts}
               onSaveReceivable={handleSaveReceivable}
               onDeleteReceivable={handleDeleteReceivable}
               onRecordRepayment={handleRecordReceivableRepayment}
+              onSaveOrdinaryReceivable={handleSaveOrdinaryReceivable}
+              onDeleteOrdinaryReceivable={handleDeleteOrdinaryReceivable}
             />
           )}
 
