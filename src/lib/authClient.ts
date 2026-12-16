@@ -3,6 +3,11 @@ import type {
   AdminCustomerItem,
   AuditLogItem,
   AuthenticatedUser,
+  CommissionConfig,
+  CommissionItem,
+  CommissionMode,
+  CommissionStatus,
+  SellerItem,
 } from '../types/finance';
 
 const API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
@@ -130,7 +135,8 @@ export async function registerCustomerRequest(params: {
   email: string;
   fullName: string;
   password: string;
-}): Promise<ApiResult<{ pendingApproval: boolean }>> {
+  sellerCode?: string;
+}): Promise<ApiResult<{ pendingApproval: boolean; referredBySellerCode?: string }>> {
   return apiRequest('/api/auth/register', { method: 'POST', body: params });
 }
 
@@ -185,10 +191,14 @@ export async function createAdminCustomer(params: {
   generateTemporaryPassword?: boolean;
   requirePasswordChange?: boolean;
   status: AccountLicenseStatus;
+  sellerCode?: string;
+  purchaseConfirmed?: boolean;
+  purchaseAmount?: number;
   notes?: string;
 }): Promise<
   ApiResult<{
     customer: AdminCustomerItem;
+    commissionCreated?: CommissionItem;
     temporaryPassword?: string;
     tempPasswordExpiresAt?: string;
   }>
@@ -201,10 +211,12 @@ export async function updateAdminCustomer(
   patch: {
     fullName?: string;
     status?: AccountLicenseStatus;
+    purchaseConfirmed?: boolean;
+    purchaseAmount?: number;
     notes?: string;
     newPassword?: string;
   }
-): Promise<ApiResult<{ customer: AdminCustomerItem }>> {
+): Promise<ApiResult<{ customer: AdminCustomerItem; commissionCreated?: CommissionItem }>> {
   return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: patch,
@@ -237,6 +249,77 @@ export async function deleteAdminCustomer(id: string): Promise<ApiResult> {
   return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     body: {},
+  });
+}
+
+export async function listAdminSellers(): Promise<
+  ApiResult<{ sellers: SellerItem[]; commissionConfig: CommissionConfig }>
+> {
+  return apiRequest('/api/admin/sellers');
+}
+
+export async function createAdminSeller(params: {
+  fullName: string;
+  email?: string;
+  phone?: string;
+  code?: string;
+  active?: boolean;
+  notes?: string;
+}): Promise<ApiResult<{ seller: SellerItem }>> {
+  return apiRequest('/api/admin/sellers', { method: 'POST', body: params });
+}
+
+export async function updateAdminSeller(
+  id: string,
+  patch: {
+    fullName?: string;
+    email?: string;
+    phone?: string;
+    active?: boolean;
+    notes?: string;
+    code?: string;
+    regenerateCode?: boolean;
+  }
+): Promise<ApiResult<{ seller: SellerItem }>> {
+  return apiRequest(`/api/admin/sellers/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: patch,
+  });
+}
+
+export async function listAdminCommissions(): Promise<
+  ApiResult<{
+    commissions: CommissionItem[];
+    commissionConfig: CommissionConfig;
+    sellers: SellerItem[];
+  }>
+> {
+  return apiRequest('/api/admin/commissions');
+}
+
+export async function updateAdminCommissionConfig(patch: {
+  mode?: CommissionMode;
+  fixedAmount?: number;
+  percentage?: number;
+  defaultPurchaseAmount?: number;
+}): Promise<ApiResult<{ commissionConfig: CommissionConfig }>> {
+  return apiRequest('/api/admin/commission-config', {
+    method: 'PATCH',
+    body: patch,
+  });
+}
+
+export async function updateAdminCommission(
+  id: string,
+  patch: {
+    status?: CommissionStatus;
+    amount?: number;
+    notes?: string;
+  }
+): Promise<ApiResult<{ commission: CommissionItem }>> {
+  return apiRequest(`/api/admin/commissions/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: patch,
   });
 }
 

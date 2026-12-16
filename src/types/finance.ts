@@ -11,6 +11,9 @@ export type AppSection =
 
 export type UserRole = 'admin' | 'customer';
 export type AccountLicenseStatus = 'pending' | 'active' | 'suspended' | 'revoked';
+export type LegacyMigrationStatus = 'not_needed' | 'pending' | 'migrated' | 'failed';
+export type CommissionMode = 'fixed' | 'percent';
+export type CommissionStatus = 'pending' | 'approved' | 'paid' | 'cancelled';
 
 export interface AuthenticatedUser {
   id: string;
@@ -37,11 +40,73 @@ export interface AdminCustomerItem {
   hasPendingResetRequest: boolean;
   mustChangePassword: boolean;
   tempPasswordExpiresAt?: number;
+  referredBySellerId?: string;
+  referredBySellerCode?: string;
+  referredBySellerName?: string;
+  purchaseConfirmed: boolean;
+  purchaseConfirmedAt?: string;
+  purchaseAmount?: number;
+  hasLegacyGasBinding: boolean;
+  legacyMigrationStatus: LegacyMigrationStatus;
+  legacyMigrationError?: string;
+  legacyMigratedAt?: string;
   activatedAt?: string;
   revokedAt?: string;
   lastLoginAt?: string;
   lastSyncedAt?: string;
   notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SellerItem {
+  id: string;
+  fullName: string;
+  email?: string;
+  phone?: string;
+  code: string;
+  active: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+  totalReferredCustomers: number;
+  approvedCustomersCount: number;
+  pendingCustomersCount: number;
+  eligibleCommissionTotal: number;
+  approvedCommissionTotal: number;
+  paidCommissionTotal: number;
+  unpaidCommissionTotal: number;
+  commissionCount: number;
+}
+
+export interface CommissionConfig {
+  mode: CommissionMode;
+  fixedAmount: number;
+  percentage: number;
+  defaultPurchaseAmount: number;
+  updatedAt?: string;
+}
+
+export interface CommissionItem {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  sellerCode: string;
+  customerId: string;
+  customerName: string;
+  customerEmail: string;
+  customerRegisteredAt: string;
+  customerApprovedAt: string;
+  purchaseConfirmed: boolean;
+  purchaseAmount: number;
+  commissionMode: CommissionMode;
+  commissionRateApplied: number;
+  amount: number;
+  status: CommissionStatus;
+  notes?: string;
+  approvedAt?: string;
+  paidAt?: string;
+  cancelledAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -59,7 +124,19 @@ export type AuditActionType =
   | 'password_forgot_request'
   | 'password_changed'
   | 'backup_exported'
-  | 'backup_restored';
+  | 'backup_restored'
+  | 'seller_created'
+  | 'seller_updated'
+  | 'seller_activated'
+  | 'seller_deactivated'
+  | 'commission_config_updated'
+  | 'commission_created'
+  | 'commission_approved'
+  | 'commission_paid'
+  | 'commission_cancelled'
+  | 'commission_updated'
+  | 'legacy_migration_succeeded'
+  | 'legacy_migration_failed';
 
 export interface AuditLogItem {
   id: string;

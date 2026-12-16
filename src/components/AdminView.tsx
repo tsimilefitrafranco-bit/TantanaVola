@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  BadgeCheck,
   Check,
   Clock,
   Copy,
@@ -11,16 +12,22 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Store,
   Trash2,
   Upload,
   UserCheck,
   UserCog,
   UserX,
+  Users,
+  Wallet,
 } from 'lucide-react';
 import type {
   AccountLicenseStatus,
   AdminCustomerItem,
   AuditLogItem,
+  CommissionConfig,
+  CommissionItem,
+  SellerItem,
 } from '../types/finance';
 import {
   createAdminCustomer,
@@ -29,15 +36,20 @@ import {
   generateCustomerResetToken,
   issueCustomerTemporaryPassword,
   listAdminAuditLogs,
+  listAdminCommissions,
   listAdminCustomers,
+  listAdminSellers,
   restoreAdminBackup,
   updateAdminCustomer,
 } from '../lib/authClient';
+import { AdminSellersCommissionsSection } from './AdminSellersCommissionsSection';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface AdminViewProps {
   currentAdminId: string;
 }
+
+type AdminSubTab = 'customers' | 'sellers' | 'commissions' | 'reports';
 
 const STATUS_LABELS: Record<AccountLicenseStatus, string> = {
   active: 'Miasa (Nahazo alalana)',
@@ -59,10 +71,20 @@ function formatDateTimeShort(iso?: string): string {
 }
 
 export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
+  const [activeTab, setActiveTab] = useState<AdminSubTab>('customers');
   const [customers, setCustomers] = useState<AdminCustomerItem[]>([]);
+  const [sellers, setSellers] = useState<SellerItem[]>([]);
+  const [commissions, setCommissions] = useState<CommissionItem[]>([]);
+  const [commissionConfig, setCommissionConfig] = useState<CommissionConfig>({
+    mode: 'fixed',
+    fixedAmount: 0,
+    percentage: 0,
+    defaultPurchaseAmount: 0,
+  });
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | AccountLicenseStatus>('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'independent' | 'seller'>('all');
   const [search, setSearch] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -75,8 +97,16 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
   const [generateTempOnCreate, setGenerateTempOnCreate] = useState(true);
   const [requireChangeOnCreate, setRequireChangeOnCreate] = useState(true);
   const [newStatus, setNewStatus] = useState<AccountLicenseStatus>('active');
+  const [newSellerCode, setNewSellerCode] = useState('');
+  const [newPurchaseAmount, setNewPurchaseAmount] = useState('');
   const [newNotes, setNewNotes] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
+
+  // Purchase confirmation + approval modal
+  const [approvalTarget, setApprovalTarget] = useState<AdminCustomerItem | null>(null);
+  const [approvalPurchaseConfirmed, setApprovalPurchaseConfirmed] = useState(true);
+  const [approvalPurchaseAmount, setApprovalPurchaseAmount] = useState('');
+  const [approvalNotes, setApprovalNotes] = useState('');
 
   // Edit customer inline state
   const [editingCustomer, setEditingCustomer] = useState<AdminCustomerItem | null>(null);
@@ -108,9 +138,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    const [custRes, logsRes] = await Promise.all([
+    const [custRes, logsRes, sellersRes, commRes] = await Promise.all([
       listAdminCustomers(),
       listAdminAuditLogs(),
+      listAdminSellers(),
+      listAdminCommissions(),
     ]);
     setLoading(false);
     if (custRes.ok && custRes.data?.customers) {
@@ -124,6 +156,18 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
     if (logsRes.ok && logsRes.data?.logs) {
       setAuditLogs(logsRes.data.logs);
     }
+    if (sellersRes.ok && sellersRes.data?.sellers) {
+      setSellers(sellersRes.data.sellers);
+      if (sellersRes.data.commissionConfig) {
+        setCommissionConfig(sellersRes.data.commissionConfig);
+      }
+    }
+    if (commRes.ok && commRes.data) {
+      setCommissions(commRes.data.commissions || []);
+      if (commRes.data.commissionConfig) {
+        setCommissionConfig(commRes.data.commissionConfig);
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -132,12 +176,15 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
 
   const counts = useMemo(() => {
     const onlyCustomers = customers.filter((c) => c.role === 'customer');
+    const sellerReferred = onlyCustomers.filter((c) => Boolean(c.referredBySellerId)).length;
     return {
       total: onlyCustomers.length,
       active: onlyCustomers.filter((c) => c.status === 'active').length,
       pending: onlyCustomers.filter((c) => c.status === 'pending').length,
       suspended: onlyCustomers.filter((c) => c.status === 'suspended').length,
       revoked: onlyCustomers.filter((c) => c.status === 'revoked').length,
+      sellerReferred,
+      independent: onlyCustomers.length - sellerReferred,
     };
   }, [customers]);
 
@@ -145,17 +192,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
     const q = search.trim().toLowerCase();
     return customers.filter((c) => {
       if (statusFilter !== 'all' && c.status !== statusFilter) return false;
+      if (sourceFilter === 'independent' && c.referredBySellerId) return false;
+      if (sourceFilter === 'seller' && !c.referredBySellerId) return false;
       if (
         q &&
         !c.fullName.toLowerCase().includes(q) &&
         !c.email.toLowerCase().includes(q) &&
+        !(c.referredBySellerCode || '').toLowerCase().includes(q) &&
+        !(c.referredBySellerName || '').toLowerCase().includes(q) &&
         !(c.notes || '').toLowerCase().includes(q)
       ) {
         return false;
       }
       return true;
     });
-  }, [customers, statusFilter, search]);
+  }, [customers, statusFilter, sourceFilter, search]);
 
   const copySafely = async (text: string): Promise<boolean> => {
     try {
@@ -186,6 +237,8 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
     e.preventDefault();
     setFeedback(null);
     setCreateBusy(true);
+    const trimmedSeller = newSellerCode.trim().toUpperCase();
+    const parsedPurchaseAmt = newPurchaseAmount.trim() ? Number(newPurchaseAmount) : undefined;
     const res = await createAdminCustomer({
       fullName: newName.trim(),
       email: newEmail.trim(),
@@ -193,6 +246,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
       generateTemporaryPassword: generateTempOnCreate,
       requirePasswordChange: generateTempOnCreate || requireChangeOnCreate,
       status: newStatus,
+      ...(trimmedSeller ? { sellerCode: trimmedSeller } : {}),
+      purchaseConfirmed: newStatus === 'active',
+      ...(parsedPurchaseAmt !== undefined && Number.isFinite(parsedPurchaseAmt)
+        ? { purchaseAmount: parsedPurchaseAmt }
+        : {}),
       notes: newNotes.trim(),
     });
     setCreateBusy(false);
@@ -217,18 +275,67 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
     setNewName('');
     setNewEmail('');
     setNewPassword('');
+    setNewSellerCode('');
+    setNewPurchaseAmount('');
     setNewNotes('');
     setShowCreateForm(false);
     setFeedback({
       ok: true,
-      msg: res.messageMg || 'Voaforona ny kaontin’ny mpanjifa vaovao.',
+      msg: res.data.commissionCreated
+        ? `${res.messageMg || 'Voaforona ny kaonty.'} Niforona ho azy koa ny kaomisiona (${res.data.commissionCreated.amount} Ar).`
+        : res.messageMg || 'Voaforona ny kaontin’ny mpanjifa vaovao.',
     });
-    void listAdminAuditLogs().then((r) => {
-      if (r.ok && r.data?.logs) setAuditLogs(r.data.logs);
+    await loadData();
+  };
+
+  const openApprovalModal = (c: AdminCustomerItem) => {
+    setApprovalTarget(c);
+    setApprovalPurchaseConfirmed(true);
+    setApprovalPurchaseAmount(
+      c.purchaseAmount
+        ? String(c.purchaseAmount)
+        : commissionConfig.defaultPurchaseAmount > 0
+        ? String(commissionConfig.defaultPurchaseAmount)
+        : ''
+    );
+    setApprovalNotes(c.notes || '');
+  };
+
+  const handleSubmitApproval = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!approvalTarget) return;
+    const c = approvalTarget;
+    setBusyId(c.id);
+    setFeedback(null);
+    const parsedAmt = approvalPurchaseAmount.trim() ? Number(approvalPurchaseAmount) : undefined;
+    const res = await updateAdminCustomer(c.id, {
+      status: 'active',
+      purchaseConfirmed: approvalPurchaseConfirmed,
+      ...(parsedAmt !== undefined && Number.isFinite(parsedAmt)
+        ? { purchaseAmount: parsedAmt }
+        : {}),
+      notes: approvalNotes.trim(),
     });
+    setBusyId(null);
+    setApprovalTarget(null);
+    if (!res.ok || !res.data?.customer) {
+      setFeedback({ ok: false, msg: res.messageMg || 'Tsy tontosa ny fankatoavana.' });
+      return;
+    }
+    setFeedback({
+      ok: true,
+      msg: res.data.commissionCreated
+        ? `Nahazo alalana i ${c.fullName} ary voarakitra ny kaomisiona (${res.data.commissionCreated.amount} Ar) ho an’i ${res.data.commissionCreated.sellerName}.`
+        : `Nahazo alalana i ${c.fullName}.`,
+    });
+    await loadData();
   };
 
   const handleChangeStatus = async (c: AdminCustomerItem, status: AccountLicenseStatus) => {
+    if (status === 'active' && (c.status === 'pending' || !c.purchaseConfirmed)) {
+      openApprovalModal(c);
+      return;
+    }
     setBusyId(c.id);
     setFeedback(null);
     const res = await updateAdminCustomer(c.id, { status });
@@ -242,14 +349,12 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
       ok: true,
       msg:
         status === 'active'
-          ? `Nahazo alalana i ${c.fullName}.`
+          ? `Naverina hiasa i ${c.fullName}.`
           : status === 'suspended'
           ? `Naato vetivety ny fidirana ho an’i ${c.fullName}.`
           : `Nosakanana ny fidirana ho an’i ${c.fullName}.`,
     });
-    void listAdminAuditLogs().then((r) => {
-      if (r.ok && r.data?.logs) setAuditLogs(r.data.logs);
-    });
+    await loadData();
   };
 
   const handleConfirmDeleteCustomer = async () => {
@@ -420,13 +525,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
   };
 
   return (
-    <div className="space-y-5 sm:space-y-7">
+    <div className="space-y-5 sm:space-y-6">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
-          <h2 className="tv-page-title">Fitantanana mpanjifa sy fahazoan-dalana</h2>
+          <h2 className="tv-page-title">Fitantanana mpanjifa, mpivarotra sy kaomisiona</h2>
           <p className="mt-1 tv-page-desc">
-            Fankatoavana ny kaontin’ny mpanjifa, fanaraha-maso ny fahazoan-dalana raikitra, fanavaozana teny miafina, ary fitahirizana foibe TantanaVola.
+            Fankatoavana ny fividianan’ny mpanjifa, fanaraha-maso ny mpivarotra sy kaomisiona, fanavaozana teny miafina, ary fitahirizana foibe TantanaVola.
           </p>
         </div>
 
@@ -439,40 +544,63 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
             <RefreshCw className="h-4 w-4 shrink-0" />
             <span>Havaozy</span>
           </button>
-          <button
-            type="button"
-            onClick={() => setShowCreateForm((v) => !v)}
-            className="tv-btn-primary w-full sm:w-auto"
-          >
-            <Plus className="h-4 w-4 shrink-0" />
-            <span>Hanampy mpanjifa</span>
-          </button>
+          {activeTab === 'customers' && (
+            <button
+              type="button"
+              onClick={() => setShowCreateForm((v) => !v)}
+              className="tv-btn-primary w-full sm:w-auto"
+            >
+              <Plus className="h-4 w-4 shrink-0" />
+              <span>Hanampy mpanjifa</span>
+            </button>
+          )}
         </div>
       </div>
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5 sm:gap-4">
-        <div className="tv-kpi-card">
-          <p className="tv-kpi-label">Mpanjifa rehetra</p>
-          <p className="mt-1.5 tv-kpi-value text-slate-900">{counts.total}</p>
-        </div>
-        <div className="tv-kpi-card">
-          <p className="tv-kpi-label">Nahazo alalana</p>
-          <p className="mt-1.5 tv-kpi-value text-teal-800">{counts.active}</p>
-        </div>
-        <div className="tv-kpi-card">
-          <p className="tv-kpi-label">Miandry</p>
-          <p className="mt-1.5 tv-kpi-value text-amber-800">{counts.pending}</p>
-        </div>
-        <div className="tv-kpi-card">
-          <p className="tv-kpi-label">Naato</p>
-          <p className="mt-1.5 tv-kpi-value text-orange-800">{counts.suspended}</p>
-        </div>
-        <div className="tv-kpi-card col-span-2 sm:col-span-1">
-          <p className="tv-kpi-label">Voasakana</p>
-          <p className="mt-1.5 tv-kpi-value text-red-700">{counts.revoked}</p>
-        </div>
-      </div>
+      {/* Sub-navigation Tabs */}
+      <nav
+        aria-label="Fizarana fitantanana"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-xl border border-slate-200 bg-slate-100 p-1.5"
+      >
+        {(
+          [
+            { id: 'customers', label: 'Mpanjifa', icon: Users, badge: counts.pending || undefined },
+            { id: 'sellers', label: 'Mpivarotra', icon: Store, badge: sellers.length || undefined },
+            {
+              id: 'commissions',
+              label: 'Kaomisiona',
+              icon: Wallet,
+              badge:
+                commissions.filter((cm) => cm.status === 'pending' || cm.status === 'approved')
+                  .length || undefined,
+            },
+            { id: 'reports', label: 'Tahiry & Tatitra', icon: DatabaseBackup },
+          ] as const
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`min-h-[42px] flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors ${
+                isActive
+                  ? 'bg-white text-slate-900 shadow-2xs'
+                  : 'bg-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5 shrink-0 text-teal-700" />
+              <span className="truncate">{tab.label}</span>
+              {'badge' in tab && tab.badge ? (
+                <span className="rounded-md bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-[10px] font-bold text-teal-900">
+                  {tab.badge}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
+      </nav>
 
       {feedback && (
         <div
@@ -486,6 +614,51 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
           {feedback.msg}
         </div>
       )}
+
+      {(activeTab === 'sellers' || activeTab === 'commissions') && (
+        <AdminSellersCommissionsSection
+          activeSection={activeTab}
+          sellers={sellers}
+          commissions={commissions}
+          commissionConfig={commissionConfig}
+          auditLogs={auditLogs}
+          onFeedback={setFeedback}
+          onRefreshAll={loadData}
+          copySafely={copySafely}
+        />
+      )}
+
+      {activeTab === 'customers' && (
+        <>
+          {/* KPI Strip */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6 sm:gap-3.5">
+            <div className="tv-kpi-card">
+              <p className="tv-kpi-label">Mpanjifa rehetra</p>
+              <p className="mt-1.5 tv-kpi-value text-slate-900">{counts.total}</p>
+            </div>
+            <div className="tv-kpi-card">
+              <p className="tv-kpi-label">Miandry</p>
+              <p className="mt-1.5 tv-kpi-value text-amber-800">{counts.pending}</p>
+            </div>
+            <div className="tv-kpi-card">
+              <p className="tv-kpi-label">Nahazo alalana</p>
+              <p className="mt-1.5 tv-kpi-value text-teal-800">{counts.active}</p>
+            </div>
+            <div className="tv-kpi-card">
+              <p className="tv-kpi-label">Naato / Voasakana</p>
+              <p className="mt-1.5 tv-kpi-value text-orange-800">
+                {counts.suspended + counts.revoked}
+              </p>
+            </div>
+            <div className="tv-kpi-card">
+              <p className="tv-kpi-label">Tsy miankina</p>
+              <p className="mt-1.5 tv-kpi-value text-slate-900">{counts.independent}</p>
+            </div>
+            <div className="tv-kpi-card">
+              <p className="tv-kpi-label">Avy amin’ny mpivarotra</p>
+              <p className="mt-1.5 tv-kpi-value text-teal-800">{counts.sellerReferred}</p>
+            </div>
+          </div>
 
       {/* One-time Issued Temporary Password Panel */}
       {issuedTempInfo && (
@@ -678,7 +851,36 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
               )}
             </div>
 
-            <div className="min-w-0 sm:col-span-2 lg:col-span-3">
+            <div className="min-w-0">
+              <label htmlFor="adm-new-seller" className="block text-xs font-medium text-slate-700">
+                Kaodin’ny mpivarotra (raha misy)
+              </label>
+              <input
+                id="adm-new-seller"
+                type="text"
+                value={newSellerCode}
+                onChange={(e) => setNewSellerCode(e.target.value)}
+                placeholder="Ohatra: TV-AB12-CD34 (tsy voatery)"
+                className="tv-input font-mono uppercase"
+              />
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="adm-new-purchase" className="block text-xs font-medium text-slate-700">
+                Vidin’ny fividianana (Ar, tsy voatery)
+              </label>
+              <input
+                id="adm-new-purchase"
+                type="number"
+                min={0}
+                value={newPurchaseAmount}
+                onChange={(e) => setNewPurchaseAmount(e.target.value)}
+                placeholder="Ohatra: 50000"
+                className="tv-input"
+              />
+            </div>
+
+            <div className="min-w-0 lg:col-span-1">
               <label htmlFor="adm-new-notes" className="block text-xs font-medium text-slate-700">
                 Fanamarihana momba ny fividianana (tsy voatery)
               </label>
@@ -687,7 +889,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                 type="text"
                 value={newNotes}
                 onChange={(e) => setNewNotes(e.target.value)}
-                placeholder="Ohatra: Fividianana raikitra (MVola / Orange Money)"
+                placeholder="Ohatra: MVola / Orange Money"
                 className="tv-input"
               />
             </div>
@@ -714,17 +916,28 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
 
       {/* Search, Filter & Customer Directory */}
       <div className="tv-card space-y-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Hitady anarana na mailaka..."
+            placeholder="Hitady anarana, mailaka, na kaody..."
             aria-label="Hitady mpanjifa"
-            className="tv-input mt-0 lg:max-w-xs"
+            className="tv-input mt-0"
           />
 
-          <div className="flex flex-wrap gap-1.5 rounded-lg border border-slate-300 bg-slate-100 p-1 min-w-0">
+          <select
+            aria-label="Sivana fiaviana"
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value as 'all' | 'independent' | 'seller')}
+            className="tv-select mt-0"
+          >
+            <option value="all">Fiaviana rehetra</option>
+            <option value="independent">Tsy miankina ({counts.independent})</option>
+            <option value="seller">Avy amin’ny mpivarotra ({counts.sellerReferred})</option>
+          </select>
+
+          <div className="flex flex-wrap gap-1 rounded-lg border border-slate-300 bg-slate-100 p-1 min-w-0">
             {(
               [
                 ['all', 'Rehetra'],
@@ -738,10 +951,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                 key={k}
                 type="button"
                 onClick={() => setStatusFilter(k)}
-                className={`min-h-[36px] flex-1 min-w-fit rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`min-h-[34px] flex-1 min-w-fit rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                   statusFilter === k
                     ? 'bg-white text-slate-900 shadow-2xs font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
+                    : 'bg-transparent text-slate-600 hover:text-slate-900'
                 }`}
               >
                 {label}
@@ -785,6 +998,28 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                         >
                           {STATUS_LABELS[c.status]}
                         </span>
+                        {c.role === 'customer' && (
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                              c.purchaseConfirmed
+                                ? 'border-teal-200 bg-teal-50 text-teal-900'
+                                : 'border-slate-200 bg-slate-50 text-slate-600'
+                            }`}
+                          >
+                            {c.purchaseConfirmed
+                              ? 'Voamarina ny fividianana'
+                              : 'Mbola tsy voamarina ny fividianana'}
+                          </span>
+                        )}
+                        {c.referredBySellerCode ? (
+                          <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-900">
+                            Mpivarotra: {c.referredBySellerName || c.referredBySellerCode} ({c.referredBySellerCode})
+                          </span>
+                        ) : c.role === 'customer' ? (
+                          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600">
+                            Tsy miankina
+                          </span>
+                        ) : null}
                         {c.hasPendingResetRequest && (
                           <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900">
                             Nangataka fanavaozana teny miafina
@@ -793,6 +1028,24 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                         {c.mustChangePassword && (
                           <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
                             Teny miafina vonjimaika
+                          </span>
+                        )}
+                        {c.hasLegacyGasBinding && (
+                          <span
+                            title={c.legacyMigrationError || undefined}
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold ${
+                              c.legacyMigrationStatus === 'migrated'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                                : c.legacyMigrationStatus === 'failed'
+                                ? 'border-red-200 bg-red-50 text-red-800'
+                                : 'border-amber-200 bg-amber-50 text-amber-900'
+                            }`}
+                          >
+                            {c.legacyMigrationStatus === 'migrated'
+                              ? 'Nifindra avy amin’ny Sheets'
+                              : c.legacyMigrationStatus === 'failed'
+                              ? 'Tsy tafafindra Sheets'
+                              : 'Miandry fifindrana Sheets'}
                           </span>
                         )}
                       </div>
@@ -835,6 +1088,17 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                           <span>
                             {c.status === 'pending' ? 'Hanome alalana' : 'Hamerina hiasa'}
                           </span>
+                        </button>
+                      )}
+                      {!isSelf && c.status === 'active' && !c.purchaseConfirmed && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openApprovalModal(c)}
+                          className="tv-btn-primary min-h-[38px] px-3 text-xs"
+                        >
+                          <BadgeCheck className="h-3.5 w-3.5 shrink-0" />
+                          <span>Hamafiso fividianana</span>
                         </button>
                       )}
                       {!isSelf && c.status === 'active' && (
@@ -969,76 +1233,171 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
           </div>
         )}
       </div>
+        </>
+      )}
 
-      {/* Centralized Backup & Restore */}
-      <div className="tv-card space-y-3.5">
-        <div className="flex items-start gap-2.5 min-w-0">
-          <DatabaseBackup className="h-5 w-5 text-teal-700 shrink-0 mt-0.5" />
-          <div className="min-w-0">
-            <h3 className="tv-card-title">Tahiry fiarovana foibe (Mpanjifa rehetra)</h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Misintona ny tahirim-bolan’ny mpanjifa rehetra voatahiry eo amin’ny lohamilina (tsy ahitana teny miafina mihitsy) na mamerina izany soa aman-tsara.
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2">
-          <button
-            type="button"
-            disabled={backupBusy}
-            onClick={handleDownloadCentralBackup}
-            className="tv-btn-secondary w-full sm:w-auto"
-          >
-            <Download className="h-3.5 w-3.5 shrink-0" />
-            <span>Alaivo ny tahiry foibe (.json)</span>
-          </button>
-
-          <label className="tv-btn-secondary w-full sm:w-auto cursor-pointer">
-            <Upload className="h-3.5 w-3.5 shrink-0" />
-            <span>Avereno avy amin’ny rakitra</span>
-            <input
-              type="file"
-              accept=".json,application/json"
-              onChange={handleSelectRestoreFile}
-              className="sr-only"
-            />
-          </label>
-        </div>
-      </div>
-
-      {/* Audit Log Panel */}
-      <div className="tv-card space-y-3">
-        <div className="flex items-center gap-2">
-          <History className="h-4 w-4 text-teal-700 shrink-0" />
-          <h3 className="tv-card-title">Tatitra ara-piarovana sy hetsika mpitantana</h3>
-        </div>
-
-        {auditLogs.length === 0 ? (
-          <p className="text-xs text-slate-500 py-3">
-            Mbola tsy misy hetsika voarakitra ao amin’ny tatitra.
-          </p>
-        ) : (
-          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
-            {auditLogs.slice(0, 30).map((log) => (
-              <div
-                key={log.id}
-                className="py-2.5 flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between text-xs"
-              >
-                <div className="min-w-0">
-                  <p className="font-medium text-slate-800 break-words">{log.summaryMg}</p>
-                  <p className="text-[11px] text-slate-500 break-all">
-                    Mpanatanteraka: {log.actorEmail}
-                    {log.targetEmail ? ` · Mpanjifa: ${log.targetEmail}` : ''}
-                  </p>
-                </div>
-                <span className="font-mono text-[11px] text-slate-500 shrink-0">
-                  {formatDateTimeShort(log.timestamp)}
-                </span>
+      {activeTab === 'reports' && (
+        <div className="space-y-5">
+          {/* Centralized Backup & Restore */}
+          <div className="tv-card space-y-3.5">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <DatabaseBackup className="h-5 w-5 text-teal-700 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <h3 className="tv-card-title">Tahiry fiarovana foibe (Mpanjifa, Mpivarotra & Kaomisiona)</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Misintona ny tahirim-bolan’ny mpanjifa rehetra, ny mpivarotra, ary ny kaomisiona voatahiry eo amin’ny lohamilina (tsy ahitana teny miafina mihitsy) na mamerina izany soa aman-tsara.
+                </p>
               </div>
-            ))}
+            </div>
+
+            <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={handleDownloadCentralBackup}
+                className="tv-btn-secondary w-full sm:w-auto"
+              >
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>Alaivo ny tahiry foibe (.json)</span>
+              </button>
+
+              <label className="tv-btn-secondary w-full sm:w-auto cursor-pointer">
+                <Upload className="h-3.5 w-3.5 shrink-0" />
+                <span>Avereno avy amin’ny rakitra</span>
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={handleSelectRestoreFile}
+                  className="sr-only"
+                />
+              </label>
+            </div>
           </div>
-        )}
-      </div>
+
+          {/* Audit Log Panel */}
+          <div className="tv-card space-y-3">
+            <div className="flex items-center gap-2">
+              <History className="h-4 w-4 text-teal-700 shrink-0" />
+              <h3 className="tv-card-title">Tatitra ara-piarovana sy hetsika mpitantana</h3>
+            </div>
+
+            {auditLogs.length === 0 ? (
+              <p className="text-xs text-slate-500 py-3">
+                Mbola tsy misy hetsika voarakitra ao amin’ny tatitra.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                {auditLogs.slice(0, 60).map((log) => (
+                  <div
+                    key={log.id}
+                    className="py-2.5 flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-medium text-slate-800 break-words">{log.summaryMg}</p>
+                      <p className="text-[11px] text-slate-500 break-all">
+                        Mpanatanteraka: {log.actorEmail}
+                        {log.targetEmail ? ` · Mpanjifa: ${log.targetEmail}` : ''}
+                      </p>
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                      {formatDateTimeShort(log.timestamp)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Purchase Confirmation & Customer Approval Modal */}
+      {approvalTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="approval-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+        >
+          <form
+            onSubmit={handleSubmitApproval}
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-lg space-y-4"
+          >
+            <div className="space-y-1">
+              <h3 id="approval-modal-title" className="text-base font-bold text-slate-900">
+                Fankatoavana kaonty sy fanamafisana fividianana
+              </h3>
+              <p className="text-xs text-slate-600 break-words">
+                Mpanjifa: <span className="font-semibold">{approvalTarget.fullName}</span> (
+                <span className="font-mono">{approvalTarget.email}</span>)
+              </p>
+              {approvalTarget.referredBySellerCode && (
+                <p className="text-xs font-medium text-indigo-800">
+                  Nentin’ny mpivarotra: {approvalTarget.referredBySellerName || approvalTarget.referredBySellerCode} ({approvalTarget.referredBySellerCode})
+                </p>
+              )}
+            </div>
+
+            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={approvalPurchaseConfirmed}
+                onChange={(e) => setApprovalPurchaseConfirmed(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 shrink-0"
+              />
+              <span>
+                Voamarina fa efa nividy sy nandoa ny fampiharana TantanaVola ity mpanjifa ity (manome alalana ny kaomisionan’ny mpivarotra raha misy)
+              </span>
+            </label>
+
+            <div className="min-w-0">
+              <label htmlFor="appr-amount" className="block text-xs font-medium text-slate-700">
+                Vidin’ny fividianana (Ar, tsy voatery)
+              </label>
+              <input
+                id="appr-amount"
+                type="number"
+                min={0}
+                value={approvalPurchaseAmount}
+                onChange={(e) => setApprovalPurchaseAmount(e.target.value)}
+                placeholder="Ohatra: 50000"
+                className="tv-input"
+              />
+            </div>
+
+            <div className="min-w-0">
+              <label htmlFor="appr-notes" className="block text-xs font-medium text-slate-700">
+                Fanamarihana fanamarinana (tsy voatery)
+              </label>
+              <input
+                id="appr-notes"
+                type="text"
+                value={approvalNotes}
+                onChange={(e) => setApprovalNotes(e.target.value)}
+                placeholder="Ohatra: MVola voamarina"
+                className="tv-input"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:flex sm:justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setApprovalTarget(null)}
+                className="tv-btn-secondary w-full sm:w-auto"
+              >
+                Ajanony
+              </button>
+              <button
+                type="submit"
+                disabled={busyId === approvalTarget.id}
+                className="tv-btn-primary w-full sm:w-auto"
+              >
+                <BadgeCheck className="h-4 w-4 shrink-0" />
+                <span>Hankatoavy sy hamoha</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       <ConfirmDialog
         open={deleteTarget !== null}

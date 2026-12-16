@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 
 export type UserRole = 'admin' | 'customer';
 export type AccountLicenseStatus = 'pending' | 'active' | 'suspended' | 'revoked';
+export type LegacyMigrationStatus = 'not_needed' | 'pending' | 'migrated' | 'failed';
+export type CommissionMode = 'fixed' | 'percent';
+export type CommissionStatus = 'pending' | 'approved' | 'paid' | 'cancelled';
 
 export type AuditActionType =
   | 'customer_created'
@@ -16,7 +19,19 @@ export type AuditActionType =
   | 'password_forgot_request'
   | 'password_changed'
   | 'backup_exported'
-  | 'backup_restored';
+  | 'backup_restored'
+  | 'seller_created'
+  | 'seller_updated'
+  | 'seller_activated'
+  | 'seller_deactivated'
+  | 'commission_config_updated'
+  | 'commission_created'
+  | 'commission_approved'
+  | 'commission_paid'
+  | 'commission_cancelled'
+  | 'commission_updated'
+  | 'legacy_migration_succeeded'
+  | 'legacy_migration_failed';
 
 export interface AuditLogEntry {
   id: string;
@@ -27,6 +42,61 @@ export interface AuditLogEntry {
   targetUserId?: string;
   targetEmail?: string;
   summaryMg: string;
+}
+
+export interface SellerRecord {
+  id: string;
+  fullName: string;
+  email?: string;
+  phone?: string;
+  code: string;
+  active: boolean;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SellerDto extends SellerRecord {
+  totalReferredCustomers: number;
+  approvedCustomersCount: number;
+  pendingCustomersCount: number;
+  eligibleCommissionTotal: number;
+  approvedCommissionTotal: number;
+  paidCommissionTotal: number;
+  unpaidCommissionTotal: number;
+  commissionCount: number;
+}
+
+export interface CommissionConfig {
+  mode: CommissionMode;
+  fixedAmount: number;
+  percentage: number;
+  defaultPurchaseAmount: number;
+  updatedAt?: string;
+}
+
+export interface CommissionRecord {
+  id: string;
+  sellerId: string;
+  sellerName: string;
+  sellerCode: string;
+  customerId: string;
+  customerName: string;
+  customerEmail: string;
+  customerRegisteredAt: string;
+  customerApprovedAt: string;
+  purchaseConfirmed: boolean;
+  purchaseAmount: number;
+  commissionMode: CommissionMode;
+  commissionRateApplied: number;
+  amount: number;
+  status: CommissionStatus;
+  notes?: string;
+  approvedAt?: string;
+  paidAt?: string;
+  cancelledAt?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ServerUserRecord {
@@ -40,12 +110,21 @@ export interface ServerUserRecord {
   passwordSalt: string;
   mustChangePassword?: boolean;
   tempPasswordExpiresAt?: number;
+  // Seller referral attribution & purchase verification
+  referredBySellerId?: string;
+  referredBySellerCode?: string;
+  purchaseConfirmed?: boolean;
+  purchaseConfirmedAt?: string;
+  purchaseAmount?: number;
   // Legacy optional fields kept read-only for backward compatibility & non-destructive migration
   gasCustomerId?: string;
   webAppUrl?: string;
   spreadsheetId?: string;
   gasPinHash?: string;
   gasPinSalt?: string;
+  legacyMigrationStatus?: LegacyMigrationStatus;
+  legacyMigrationError?: string;
+  legacyMigratedAt?: string;
   tokenVersion: number;
   failedLoginAttempts: number;
   lockedUntil?: number;
@@ -101,6 +180,16 @@ export interface AdminCustomerDto {
   hasPendingResetRequest: boolean;
   mustChangePassword: boolean;
   tempPasswordExpiresAt?: number;
+  referredBySellerId?: string;
+  referredBySellerCode?: string;
+  referredBySellerName?: string;
+  purchaseConfirmed: boolean;
+  purchaseConfirmedAt?: string;
+  purchaseAmount?: number;
+  hasLegacyGasBinding: boolean;
+  legacyMigrationStatus: LegacyMigrationStatus;
+  legacyMigrationError?: string;
+  legacyMigratedAt?: string;
   activatedAt?: string;
   revokedAt?: string;
   lastLoginAt?: string;
@@ -131,6 +220,59 @@ export function isStrongEnoughPassword(password: string): boolean {
 
 export function isValidCustomerSlug(id: string): boolean {
   return /^[a-zA-Z0-9_-]{3,64}$/.test(String(id || '').trim());
+}
+
+export function normalizeSellerCode(code: string): string {
+  return String(code || '').trim().toUpperCase();
+}
+
+export function isValidSellerCode(code: string): boolean {
+  const norm = normalizeSellerCode(code);
+  return /^[A-Z0-9][A-Z0-9_-]{3,23}$/.test(norm);
+}
+
+export function generateUniqueSellerCode(existingCodes?: Set<string>): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const block = () => {
+    let out = '';
+    for (let i = 0; i < 4; i++) {
+      out += alphabet[crypto.randomInt(alphabet.length)];
+    }
+    return out;
+  };
+  for (let attempt = 0; attempt < 25; attempt++) {
+    const candidate = `TV-${block()}-${block()}`;
+    if (!existingCodes || !existingCodes.has(candidate)) {
+      return candidate;
+    }
+  }
+  return `TV-${block()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+}
+
+export function computeCommissionAmount(
+  config: CommissionConfig,
+  purchaseAmount?: number
+): { amount: number; appliedRate: number; effectivePurchaseAmount: number } {
+  const cleanPurchase =
+    typeof purchaseAmount === 'number' && Number.isFinite(purchaseAmount) && purchaseAmount > 0
+      ? Math.round(purchaseAmount)
+      : Math.max(0, Math.round(config.defaultPurchaseAmount || 0));
+
+  if (config.mode === 'percent') {
+    const pct = Math.max(0, Math.min(100, Number(config.percentage) || 0));
+    return {
+      amount: Math.max(0, Math.round((cleanPurchase * pct) / 100)),
+      appliedRate: pct,
+      effectivePurchaseAmount: cleanPurchase,
+    };
+  }
+
+  const fixed = Math.max(0, Math.round(Number(config.fixedAmount) || 0));
+  return {
+    amount: fixed,
+    appliedRate: fixed,
+    effectivePurchaseAmount: cleanPurchase,
+  };
 }
 
 /**
@@ -324,8 +466,18 @@ export function sanitizePublicUser(user: ServerUserRecord): PublicUserDto {
 
 export function sanitizeAdminCustomer(
   user: ServerUserRecord,
-  pendingResetUserIds?: Set<string>
+  pendingResetUserIds?: Set<string>,
+  sellersById?: Record<string, SellerRecord>
 ): AdminCustomerDto {
+  const hasLegacyGasBinding = Boolean(user.webAppUrl && isStrictGasWebAppUrl(user.webAppUrl));
+  const legacyMigrationStatus: LegacyMigrationStatus = user.legacyMigrationStatus
+    ? user.legacyMigrationStatus
+    : hasLegacyGasBinding
+    ? 'pending'
+    : 'not_needed';
+  const linkedSeller =
+    user.referredBySellerId && sellersById ? sellersById[user.referredBySellerId] : undefined;
+
   return {
     id: user.id,
     email: user.email,
@@ -336,6 +488,16 @@ export function sanitizeAdminCustomer(
     hasPendingResetRequest: pendingResetUserIds ? pendingResetUserIds.has(user.id) : false,
     mustChangePassword: Boolean(user.mustChangePassword),
     tempPasswordExpiresAt: user.tempPasswordExpiresAt,
+    referredBySellerId: user.referredBySellerId,
+    referredBySellerCode: linkedSeller?.code ?? user.referredBySellerCode,
+    referredBySellerName: linkedSeller?.fullName,
+    purchaseConfirmed: Boolean(user.purchaseConfirmed),
+    purchaseConfirmedAt: user.purchaseConfirmedAt,
+    purchaseAmount: user.purchaseAmount,
+    hasLegacyGasBinding,
+    legacyMigrationStatus,
+    legacyMigrationError: user.legacyMigrationError,
+    legacyMigratedAt: user.legacyMigratedAt,
     activatedAt: user.activatedAt,
     revokedAt: user.revokedAt,
     lastLoginAt: user.lastLoginAt,

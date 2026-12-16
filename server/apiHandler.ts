@@ -1,6 +1,11 @@
 import type { LedgerData, SyncOperation } from '../src/types/finance.ts';
 import {
   type AccountLicenseStatus,
+  type CommissionConfig,
+  type CommissionMode,
+  type CommissionRecord,
+  type CommissionStatus,
+  type SellerRecord,
   type ServerUserRecord,
   SESSION_TTL_MS,
   TEMP_PASSWORD_TTL_MS,
@@ -9,7 +14,9 @@ import {
   isStrictGasWebAppUrl,
   isStrongEnoughPassword,
   isValidEmail,
+  isValidSellerCode,
   normalizeEmail,
+  normalizeSellerCode,
   parseCookieHeader,
   sanitizeAdminCustomer,
   sanitizePublicUser,
@@ -545,6 +552,7 @@ export async function handleApiRequest(
       const email = String(body.email || '');
       const fullName = String(body.fullName || '');
       const password = String(body.password || '');
+      const rawSellerCode = typeof body.sellerCode === 'string' ? body.sellerCode.trim() : '';
 
       if (!isValidEmail(email)) {
         return respond(400, {
@@ -568,13 +576,56 @@ export async function handleApiRequest(
         });
       }
 
+      let resolvedSeller: SellerRecord | undefined;
+      if (rawSellerCode) {
+        const normalizedCode = normalizeSellerCode(rawSellerCode);
+        if (!isValidSellerCode(normalizedCode)) {
+          return respond(400, {
+            ok: false,
+            errorCode: 'INVALID_SELLER_CODE',
+            messageMg: 'Tsy manan-kery ny kaodin’ny mpivarotra nampidirina.',
+          });
+        }
+        const candidateSeller = store.findSellerByCode(normalizedCode);
+        if (!candidateSeller) {
+          return respond(400, {
+            ok: false,
+            errorCode: 'INVALID_SELLER_CODE',
+            messageMg: 'Tsy hita ao amin’ny rafitra io kaodin’ny mpivarotra io.',
+          });
+        }
+        if (!candidateSeller.active) {
+          return respond(400, {
+            ok: false,
+            errorCode: 'INACTIVE_SELLER_CODE',
+            messageMg: 'Tsy miasa intsony io kaodin’ny mpivarotra io.',
+          });
+        }
+        if (
+          candidateSeller.email &&
+          normalizeEmail(candidateSeller.email) === normalizeEmail(email)
+        ) {
+          return respond(400, {
+            ok: false,
+            errorCode: 'SELF_REFERRAL_NOT_ALLOWED',
+            messageMg: 'Tsy azo atao ny mampiasa ny kaodin’ny tenanao manokana.',
+          });
+        }
+        resolvedSeller = candidateSeller;
+      }
+
       try {
+        // Note: Never trust client-supplied referredBySellerId or status; customer sets their own personal password
         const created = await store.createUserInternal({
           email,
           fullName,
           password,
           role: 'customer',
           status: 'pending',
+          mustChangePassword: false,
+          purchaseConfirmed: false,
+          referredBySellerId: resolvedSeller?.id,
+          referredBySellerCode: resolvedSeller?.code,
         });
         await store.recordAuditLog({
           actorId: created.id,
@@ -582,11 +633,14 @@ export async function handleApiRequest(
           action: 'customer_created',
           targetUserId: created.id,
           targetEmail: created.email,
-          summaryMg: `Nangataka kaonty vaovao i ${created.fullName} (miandry fankatoavana).`,
+          summaryMg: resolvedSeller
+            ? `Nangataka kaonty vaovao i ${created.fullName} tamin’ny alalan’ny mpivarotra ${resolvedSeller.fullName} (${resolvedSeller.code}).`
+            : `Nangataka kaonty vaovao tsy miankina i ${created.fullName} (miandry fankatoavana).`,
         });
         return respond(201, {
           ok: true,
           pendingApproval: true,
+          referredBySellerCode: resolvedSeller?.code,
           messageMg:
             'Voaray ny fangatahana kaonty. Mila fanamarinana fividianana sy fankatoavana avy amin’ny mpitantana aloha vao afaka miditra.',
         });
@@ -932,7 +986,12 @@ export async function handleApiRequest(
         let stored = await activeLedgerRepo.getCustomerLedger(auth.user.id);
 
         // Non-destructive one-time legacy migration from old Google Apps Script binding if present
-        if (!stored && auth.user.webAppUrl && isStrictGasWebAppUrl(auth.user.webAppUrl)) {
+        if (
+          !stored &&
+          auth.user.webAppUrl &&
+          isStrictGasWebAppUrl(auth.user.webAppUrl) &&
+          auth.user.legacyMigrationStatus !== 'migrated'
+        ) {
           try {
             const legacyRes = await proxyPullUserLedger(auth.user);
             const legacyLedger =
@@ -942,17 +1001,60 @@ export async function handleApiRequest(
               'ledger' in (legacyRes.data as Record<string, unknown>)
                 ? ((legacyRes.data as { ledger?: Partial<LedgerData> | null }).ledger ?? null)
                 : null;
-            if (legacyLedger) {
-              await activeLedgerRepo.syncCustomerOperations({
-                userId: auth.user.id,
-                fullName: auth.user.fullName,
-                operations: [],
-                snapshotLedger: legacyLedger,
+            if (legacyRes.ok) {
+              if (legacyLedger) {
+                await activeLedgerRepo.syncCustomerOperations({
+                  userId: auth.user.id,
+                  fullName: auth.user.fullName,
+                  operations: [],
+                  snapshotLedger: legacyLedger,
+                });
+                stored = await activeLedgerRepo.getCustomerLedger(auth.user.id);
+              }
+              await store.updateUser(auth.user.id, {
+                legacyMigrationStatus: 'migrated',
+                legacyMigrationError: undefined,
+                legacyMigratedAt: new Date().toISOString(),
               });
-              stored = await activeLedgerRepo.getCustomerLedger(auth.user.id);
+              await store.recordAuditLog({
+                actorId: auth.user.id,
+                actorEmail: auth.user.email,
+                action: 'legacy_migration_succeeded',
+                targetUserId: auth.user.id,
+                targetEmail: auth.user.email,
+                summaryMg: legacyLedger
+                  ? `Tafafindra soa aman-tsara avy amin’ny Google Sheets taloha ny tahirim-bolan’i ${auth.user.fullName}.`
+                  : `Tsy nahitana rakitra taloha tao amin’ny Google Sheets ho an’i ${auth.user.fullName} (voamarika ho vita ny fifindrana).`,
+              });
+            } else {
+              const reason = legacyRes.messageMg || legacyRes.errorCode || 'GAS_ERROR';
+              await store.updateUser(auth.user.id, {
+                legacyMigrationStatus: 'failed',
+                legacyMigrationError: reason.slice(0, 200),
+              });
+              await store.recordAuditLog({
+                actorId: auth.user.id,
+                actorEmail: auth.user.email,
+                action: 'legacy_migration_failed',
+                targetUserId: auth.user.id,
+                targetEmail: auth.user.email,
+                summaryMg: `Tsy nahomby ny fakana angona taloha avy amin’ny Google Sheets ho an’i ${auth.user.fullName}: ${reason}`,
+              });
             }
-          } catch {
-            // Do not fail centralized pull if legacy GAS endpoint is unreachable
+          } catch (err) {
+            const errMsg = err instanceof Error ? err.message : 'Tsy nifandray tamin’ny Google Sheets taloha';
+            await store.updateUser(auth.user.id, {
+              legacyMigrationStatus: 'failed',
+              legacyMigrationError: errMsg.slice(0, 200),
+            });
+            await store.recordAuditLog({
+              actorId: auth.user.id,
+              actorEmail: auth.user.email,
+              action: 'legacy_migration_failed',
+              targetUserId: auth.user.id,
+              targetEmail: auth.user.email,
+              summaryMg: `Tsy nahomby ny fifindrana avy amin’ny Google Sheets ho an’i ${auth.user.fullName}: ${errMsg.slice(0, 140)}`,
+            });
           }
         }
 
@@ -994,6 +1096,301 @@ export async function handleApiRequest(
     }
 
     // =====================================================================
+    // ADMINISTRATOR SELLER & COMMISSION ROUTES
+    // =====================================================================
+
+    if (method === 'GET' && apiPath === '/api/admin/sellers') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      return respond(200, {
+        ok: true,
+        sellers: store.listSellersWithStats(),
+        commissionConfig: store.getCommissionConfig(),
+      });
+    }
+
+    if (method === 'POST' && apiPath === '/api/admin/sellers') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      const bodyRes = parseJsonPayload(req);
+      if (!bodyRes.ok) return respond(bodyRes.statusCode, bodyRes);
+      const body = bodyRes.data;
+
+      try {
+        const created = await store.createSeller({
+          fullName: String(body.fullName || ''),
+          email: body.email ? String(body.email) : undefined,
+          phone: body.phone ? String(body.phone) : undefined,
+          code: body.code ? String(body.code) : undefined,
+          active: body.active !== undefined ? Boolean(body.active) : true,
+          notes: body.notes ? String(body.notes) : undefined,
+        });
+
+        await store.recordAuditLog({
+          actorId: auth.user.id,
+          actorEmail: auth.user.email,
+          action: 'seller_created',
+          summaryMg: `Namorona mpivarotra vaovao: ${created.fullName} (Kaody: ${created.code}).`,
+        });
+
+        const dto = store.listSellersWithStats().find((s) => s.id === created.id);
+        return respond(201, {
+          ok: true,
+          seller: dto,
+          messageMg: `Voaforona ny mpivarotra ${created.fullName} (Kaody: ${created.code}).`,
+        });
+      } catch (err) {
+        const code = err instanceof Error ? err.message : 'SELLER_CREATE_FAILED';
+        const msgMap: Record<string, string> = {
+          MISSING_SELLER_NAME: 'Ampidiro ny anaran’ny mpivarotra.',
+          INVALID_EMAIL: 'Tsy ara-dalàna ny adiresy mailaky ny mpivarotra.',
+          INVALID_SELLER_CODE_FORMAT:
+            'Ny kaodin’ny mpivarotra dia tokony ho litera na isa 4 hatramin’ny 24.',
+          SELLER_CODE_EXISTS: 'Efa misy mpivarotra mampiasa io kaody io.',
+        };
+        return respond(code === 'SELLER_CODE_EXISTS' ? 409 : 400, {
+          ok: false,
+          errorCode: code,
+          messageMg: msgMap[code] || 'Tsy tontosa ny famoronana mpivarotra.',
+        });
+      }
+    }
+
+    const adminSellerMatch = apiPath.match(/^\/api\/admin\/sellers\/([^/]+)$/);
+    if (adminSellerMatch && method === 'PATCH') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      const sellerId = decodeURIComponent(adminSellerMatch[1]);
+      const existingSeller = store.findSellerById(sellerId);
+      if (!existingSeller) {
+        return respond(404, {
+          ok: false,
+          errorCode: 'SELLER_NOT_FOUND',
+          messageMg: 'Tsy hita ny mpivarotra.',
+        });
+      }
+
+      const bodyRes = parseJsonPayload(req);
+      if (!bodyRes.ok) return respond(bodyRes.statusCode, bodyRes);
+      const body = bodyRes.data;
+      const prevActive = existingSeller.active;
+
+      try {
+        const updated = await store.updateSeller(sellerId, {
+          fullName: body.fullName !== undefined ? String(body.fullName) : undefined,
+          email: body.email !== undefined ? String(body.email) : undefined,
+          phone: body.phone !== undefined ? String(body.phone) : undefined,
+          notes: body.notes !== undefined ? String(body.notes) : undefined,
+          active: body.active !== undefined ? Boolean(body.active) : undefined,
+          code: body.code !== undefined ? String(body.code) : undefined,
+          regenerateCode: Boolean(body.regenerateCode),
+        });
+        if (!updated) {
+          return respond(404, { ok: false, messageMg: 'Tsy hita ny mpivarotra.' });
+        }
+
+        const auditAction =
+          body.active !== undefined && Boolean(body.active) !== prevActive
+            ? updated.active
+              ? 'seller_activated'
+              : 'seller_deactivated'
+            : 'seller_updated';
+        const summaryMg =
+          auditAction === 'seller_activated'
+            ? `Naverina miasa ny mpivarotra ${updated.fullName} (${updated.code}).`
+            : auditAction === 'seller_deactivated'
+            ? `Naato ny mpivarotra ${updated.fullName} (${updated.code}).`
+            : `Nanavao ny mombamomba ny mpivarotra ${updated.fullName} (${updated.code}).`;
+
+        await store.recordAuditLog({
+          actorId: auth.user.id,
+          actorEmail: auth.user.email,
+          action: auditAction,
+          summaryMg,
+        });
+
+        const dto = store.listSellersWithStats().find((s) => s.id === updated.id);
+        return respond(200, {
+          ok: true,
+          seller: dto,
+          messageMg: 'Voavao soa aman-tsara ny mombamomba ny mpivarotra.',
+        });
+      } catch (err) {
+        const code = err instanceof Error ? err.message : 'SELLER_UPDATE_FAILED';
+        const msgMap: Record<string, string> = {
+          MISSING_SELLER_NAME: 'Ampidiro ny anaran’ny mpivarotra.',
+          INVALID_EMAIL: 'Tsy ara-dalàna ny adiresy mailaka.',
+          INVALID_SELLER_CODE_FORMAT:
+            'Ny kaodin’ny mpivarotra dia tokony ho litera na isa 4 hatramin’ny 24.',
+          SELLER_CODE_EXISTS: 'Efa misy mpivarotra mampiasa io kaody io.',
+        };
+        return respond(code === 'SELLER_CODE_EXISTS' ? 409 : 400, {
+          ok: false,
+          errorCode: code,
+          messageMg: msgMap[code] || 'Tsy tontosa ny fanavaozana mpivarotra.',
+        });
+      }
+    }
+
+    if (method === 'GET' && apiPath === '/api/admin/commissions') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      return respond(200, {
+        ok: true,
+        commissions: store.listCommissions(),
+        commissionConfig: store.getCommissionConfig(),
+        sellers: store.listSellersWithStats(),
+      });
+    }
+
+    if (method === 'PATCH' && apiPath === '/api/admin/commission-config') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      const bodyRes = parseJsonPayload(req);
+      if (!bodyRes.ok) return respond(bodyRes.statusCode, bodyRes);
+      const body = bodyRes.data;
+
+      const mode = body.mode as CommissionMode | undefined;
+      if (mode !== undefined && mode !== 'fixed' && mode !== 'percent') {
+        return respond(400, {
+          ok: false,
+          errorCode: 'INVALID_COMMISSION_MODE',
+          messageMg: 'Safidio na vola raikitra (Ar) na isan-jato (%).',
+        });
+      }
+
+      const fixedAmount =
+        body.fixedAmount !== undefined ? Number(body.fixedAmount) : undefined;
+      const percentage =
+        body.percentage !== undefined ? Number(body.percentage) : undefined;
+      const defaultPurchaseAmount =
+        body.defaultPurchaseAmount !== undefined
+          ? Number(body.defaultPurchaseAmount)
+          : undefined;
+
+      if (
+        (fixedAmount !== undefined && (!Number.isFinite(fixedAmount) || fixedAmount < 0)) ||
+        (percentage !== undefined &&
+          (!Number.isFinite(percentage) || percentage < 0 || percentage > 100)) ||
+        (defaultPurchaseAmount !== undefined &&
+          (!Number.isFinite(defaultPurchaseAmount) || defaultPurchaseAmount < 0))
+      ) {
+        return respond(400, {
+          ok: false,
+          errorCode: 'INVALID_COMMISSION_CONFIG',
+          messageMg: 'Tsy ara-dalàna ny sandan’ny kaomisiona nampidirina.',
+        });
+      }
+
+      const updated = await store.updateCommissionConfig({
+        mode,
+        fixedAmount,
+        percentage,
+        defaultPurchaseAmount,
+      });
+
+      await store.recordAuditLog({
+        actorId: auth.user.id,
+        actorEmail: auth.user.email,
+        action: 'commission_config_updated',
+        summaryMg:
+          updated.mode === 'percent'
+            ? `Nanova ny fitsipiky ny kaomisiona ho ${updated.percentage}% (vidy fototra ${updated.defaultPurchaseAmount} Ar).`
+            : `Nanova ny fitsipiky ny kaomisiona ho ${updated.fixedAmount} Ar raikitra.`,
+      });
+
+      return respond(200, {
+        ok: true,
+        commissionConfig: updated,
+        messageMg: 'Voatahiry soa aman-tsara ny fandrindrana kaomisiona.',
+      });
+    }
+
+    const adminCommissionMatch = apiPath.match(/^\/api\/admin\/commissions\/([^/]+)$/);
+    if (adminCommissionMatch && method === 'PATCH') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      const commissionId = decodeURIComponent(adminCommissionMatch[1]);
+      const bodyRes = parseJsonPayload(req);
+      if (!bodyRes.ok) return respond(bodyRes.statusCode, bodyRes);
+      const body = bodyRes.data;
+
+      const status = body.status as CommissionStatus | undefined;
+      if (
+        status !== undefined &&
+        status !== 'pending' &&
+        status !== 'approved' &&
+        status !== 'paid' &&
+        status !== 'cancelled'
+      ) {
+        return respond(400, {
+          ok: false,
+          errorCode: 'INVALID_COMMISSION_STATUS',
+          messageMg: 'Satan’ny kaomisiona tsy ara-dalàna.',
+        });
+      }
+
+      try {
+        const res = await store.updateCommission(commissionId, {
+          status,
+          amount: body.amount !== undefined ? Number(body.amount) : undefined,
+          notes: body.notes !== undefined ? String(body.notes) : undefined,
+        });
+        if (!res) {
+          return respond(404, {
+            ok: false,
+            errorCode: 'COMMISSION_NOT_FOUND',
+            messageMg: 'Tsy hita io kaomisiona io.',
+          });
+        }
+
+        const { commission, prevStatus } = res;
+        let auditAction: Parameters<ServerAuthStore['recordAuditLog']>[0]['action'] =
+          'commission_updated';
+        let summaryMg = `Nanavao kaomisiona ho an’i ${commission.sellerName} (${commission.amount} Ar).`;
+        if (commission.status !== prevStatus) {
+          if (commission.status === 'approved') {
+            auditAction = 'commission_approved';
+            summaryMg = `Nankatoa kaomisiona ${commission.amount} Ar ho an’i ${commission.sellerName} (mpanjifa: ${commission.customerEmail}).`;
+          } else if (commission.status === 'paid') {
+            auditAction = 'commission_paid';
+            summaryMg = `Nanamarika ho efa voaloa ny kaomisiona ${commission.amount} Ar ho an’i ${commission.sellerName}.`;
+          } else if (commission.status === 'cancelled') {
+            auditAction = 'commission_cancelled';
+            summaryMg = `Nanafoana kaomisiona ho an’i ${commission.sellerName} (mpanjifa: ${commission.customerEmail}).`;
+          }
+        }
+
+        await store.recordAuditLog({
+          actorId: auth.user.id,
+          actorEmail: auth.user.email,
+          action: auditAction,
+          targetUserId: commission.customerId,
+          targetEmail: commission.customerEmail,
+          summaryMg,
+        });
+
+        return respond(200, {
+          ok: true,
+          commission,
+          messageMg: 'Voavao soa aman-tsara ny kaomisiona.',
+        });
+      } catch (err) {
+        const code = err instanceof Error ? err.message : 'COMMISSION_UPDATE_FAILED';
+        const msgMap: Record<string, string> = {
+          COMMISSION_FINALIZED: 'Efa voaloa na nofoanana ity kaomisiona ity ka tsy azo ovaina intsony.',
+          INVALID_COMMISSION_TRANSITION: 'Tsy azo atao io fiovan’ny satan’ny kaomisiona io.',
+          INVALID_COMMISSION_AMOUNT: 'Tsy ara-dalàna ny sandan’ny kaomisiona.',
+        };
+        return respond(400, {
+          ok: false,
+          errorCode: code,
+          messageMg: msgMap[code] || 'Tsy tontosa ny fanavaozana ny kaomisiona.',
+        });
+      }
+    }
+
+    // =====================================================================
     // ADMINISTRATOR CUSTOMER MANAGEMENT, RECOVERY, AUDIT & BACKUP ROUTES
     // =====================================================================
 
@@ -1001,7 +1398,10 @@ export async function handleApiRequest(
       const auth = requireAdmin();
       if (!auth.ok) return respond(auth.statusCode, auth.payload);
       const pendingResets = store.getPendingResetUserIds();
-      const users = store.listAllUsers().map((u) => sanitizeAdminCustomer(u, pendingResets));
+      const sellersMap = store.getSellersMap();
+      const users = store
+        .listAllUsers()
+        .map((u) => sanitizeAdminCustomer(u, pendingResets, sellersMap));
       return respond(200, { ok: true, customers: users });
     }
 
@@ -1024,6 +1424,46 @@ export async function handleApiRequest(
           ? statusRaw
           : 'active';
       const notes = body.notes ? String(body.notes) : undefined;
+      const rawSellerCode = typeof body.sellerCode === 'string' ? body.sellerCode.trim() : '';
+      const purchaseConfirmed =
+        body.purchaseConfirmed !== undefined
+          ? Boolean(body.purchaseConfirmed)
+          : status === 'active';
+      const purchaseAmount =
+        body.purchaseAmount !== undefined && Number.isFinite(Number(body.purchaseAmount))
+          ? Math.max(0, Number(body.purchaseAmount))
+          : undefined;
+
+      let resolvedSeller: SellerRecord | undefined;
+      if (rawSellerCode) {
+        const normalizedCode = normalizeSellerCode(rawSellerCode);
+        const candidateSeller = store.findSellerByCode(normalizedCode);
+        if (!candidateSeller) {
+          return respond(400, {
+            ok: false,
+            errorCode: 'INVALID_SELLER_CODE',
+            messageMg: 'Tsy hita ao amin’ny rafitra io kaodin’ny mpivarotra io.',
+          });
+        }
+        if (!candidateSeller.active) {
+          return respond(400, {
+            ok: false,
+            errorCode: 'INACTIVE_SELLER_CODE',
+            messageMg: 'Tsy miasa intsony io kaodin’ny mpivarotra io.',
+          });
+        }
+        if (
+          candidateSeller.email &&
+          normalizeEmail(candidateSeller.email) === normalizeEmail(email)
+        ) {
+          return respond(400, {
+            ok: false,
+            errorCode: 'SELF_REFERRAL_NOT_ALLOWED',
+            messageMg: 'Tsy azo atao ny mampiasa ny kaodin’ny tenanao manokana.',
+          });
+        }
+        resolvedSeller = candidateSeller;
+      }
 
       const mustChangePassword = generateTemporary || requireChange;
       const tempPasswordExpiresAt = mustChangePassword
@@ -1039,6 +1479,10 @@ export async function handleApiRequest(
           status,
           mustChangePassword,
           tempPasswordExpiresAt,
+          referredBySellerId: resolvedSeller?.id,
+          referredBySellerCode: resolvedSeller?.code,
+          purchaseConfirmed,
+          purchaseAmount,
           notes,
         });
 
@@ -1053,9 +1497,33 @@ export async function handleApiRequest(
             : `Namorona kaonty vaovao ho an’i ${created.fullName}.`,
         });
 
+        let createdCommission: CommissionRecord | undefined;
+        if (created.status === 'active' && created.purchaseConfirmed && created.referredBySellerId) {
+          const commRes = await store.issueCommissionForApprovedPurchase(
+            created.id,
+            purchaseAmount
+          );
+          if (commRes.created && commRes.commission) {
+            createdCommission = commRes.commission;
+            await store.recordAuditLog({
+              actorId: auth.user.id,
+              actorEmail: auth.user.email,
+              action: 'commission_created',
+              targetUserId: created.id,
+              targetEmail: created.email,
+              summaryMg: `Namoaka kaomisiona (${createdCommission.amount} Ar) ho an’i ${createdCommission.sellerName} tamin’ny fividianan’i ${created.fullName}.`,
+            });
+          }
+        }
+
         return respond(201, {
           ok: true,
-          customer: sanitizeAdminCustomer(created, store.getPendingResetUserIds()),
+          customer: sanitizeAdminCustomer(
+            created,
+            store.getPendingResetUserIds(),
+            store.getSellersMap()
+          ),
+          ...(createdCommission ? { commissionCreated: createdCommission } : {}),
           ...(generateTemporary && tempPasswordExpiresAt
             ? {
                 temporaryPassword: password,
@@ -1086,7 +1554,7 @@ export async function handleApiRequest(
       if (!auth.ok) return respond(auth.statusCode, auth.payload);
       return respond(200, {
         ok: true,
-        logs: store.listAuditLogs(100),
+        logs: store.listAuditLogs(150),
       });
     }
 
@@ -1096,6 +1564,7 @@ export async function handleApiRequest(
       const users = store.exportSanitizedBackupUsers();
       const customerIds = users.filter((u) => u.role === 'customer').map((u) => u.id);
       const ledgers = await activeLedgerRepo.exportAllCustomerLedgers(customerIds);
+      const sellerBackup = store.exportSellersAndCommissionsBackup();
       await store.recordAuditLog({
         actorId: auth.user.id,
         actorEmail: auth.user.email,
@@ -1109,6 +1578,9 @@ export async function handleApiRequest(
           exportedAt: new Date().toISOString(),
           users,
           ledgers,
+          sellers: sellerBackup.sellers,
+          commissionConfig: sellerBackup.commissionConfig,
+          commissions: sellerBackup.commissions,
           auditLogs: store.listAuditLogs(500),
         },
       });
@@ -1163,10 +1635,28 @@ export async function handleApiRequest(
             fullName?: string;
             status?: AccountLicenseStatus;
             notes?: string;
+            referredBySellerId?: string;
+            referredBySellerCode?: string;
+            purchaseConfirmed?: boolean;
+            purchaseConfirmedAt?: string;
+            purchaseAmount?: number;
           }>
         );
         updatedUsersCount = metaRes.updatedCount;
       }
+
+      await store.restoreSellersAndCommissionsBackup({
+        sellers: Array.isArray(rawBackup.sellers)
+          ? (rawBackup.sellers as SellerRecord[])
+          : undefined,
+        commissionConfig:
+          rawBackup.commissionConfig && typeof rawBackup.commissionConfig === 'object'
+            ? (rawBackup.commissionConfig as CommissionConfig)
+            : undefined,
+        commissions: Array.isArray(rawBackup.commissions)
+          ? (rawBackup.commissions as CommissionRecord[])
+          : undefined,
+      });
 
       await store.recordAuditLog({
         actorId: auth.user.id,
@@ -1231,12 +1721,20 @@ export async function handleApiRequest(
 
         const prevStatus = existing.status;
         const newPasswordStr = body.newPassword ? String(body.newPassword) : undefined;
+        const purchaseConfirmedPatch =
+          body.purchaseConfirmed !== undefined ? Boolean(body.purchaseConfirmed) : undefined;
+        const purchaseAmountPatch =
+          body.purchaseAmount !== undefined && Number.isFinite(Number(body.purchaseAmount))
+            ? Math.max(0, Number(body.purchaseAmount))
+            : undefined;
 
         try {
           const updated = await store.updateUser(targetId, {
             fullName: body.fullName !== undefined ? String(body.fullName) : undefined,
             status: nextStatus,
             notes: body.notes !== undefined ? String(body.notes) : undefined,
+            purchaseConfirmed: purchaseConfirmedPatch,
+            purchaseAmount: purchaseAmountPatch,
             newPassword: newPasswordStr,
             ...(newPasswordStr
               ? {
@@ -1257,7 +1755,9 @@ export async function handleApiRequest(
               auditAction = prevStatus === 'pending' ? 'customer_approved' : 'customer_reactivated';
               summaryMg =
                 prevStatus === 'pending'
-                  ? `Nankatoavina ny kaontin’i ${updated.fullName}.`
+                  ? updated.purchaseConfirmed
+                    ? `Nankatoavina ny kaonty sy nohamarinina ny fividianan’i ${updated.fullName}.`
+                    : `Nankatoavina ny kaontin’i ${updated.fullName}.`
                   : `Naverina nalefa ny kaontin’i ${updated.fullName}.`;
             } else if (nextStatus === 'suspended') {
               auditAction = 'customer_suspended';
@@ -1277,10 +1777,39 @@ export async function handleApiRequest(
             summaryMg,
           });
 
+          let createdCommission: CommissionRecord | undefined;
+          if (
+            updated.role === 'customer' &&
+            updated.status === 'active' &&
+            updated.purchaseConfirmed &&
+            updated.referredBySellerId
+          ) {
+            const commRes = await store.issueCommissionForApprovedPurchase(
+              updated.id,
+              purchaseAmountPatch
+            );
+            if (commRes.created && commRes.commission) {
+              createdCommission = commRes.commission;
+              await store.recordAuditLog({
+                actorId: auth.user.id,
+                actorEmail: auth.user.email,
+                action: 'commission_created',
+                targetUserId: updated.id,
+                targetEmail: updated.email,
+                summaryMg: `Namoaka kaomisiona (${createdCommission.amount} Ar) ho an’i ${createdCommission.sellerName} tamin’ny fividianan’i ${updated.fullName}.`,
+              });
+            }
+          }
+
           invalidateUserGasSession(targetId);
           return respond(200, {
             ok: true,
-            customer: sanitizeAdminCustomer(updated, store.getPendingResetUserIds()),
+            customer: sanitizeAdminCustomer(
+              updated,
+              store.getPendingResetUserIds(),
+              store.getSellersMap()
+            ),
+            ...(createdCommission ? { commissionCreated: createdCommission } : {}),
             messageMg: 'Voavao soa aman-tsara ny mombamomba ny mpanjifa.',
           });
         } catch (err) {
@@ -1350,7 +1879,11 @@ export async function handleApiRequest(
           ok: true,
           temporaryPassword: issued.temporaryPassword,
           expiresAt: new Date(issued.expiresAt).toISOString(),
-          customer: sanitizeAdminCustomer(issued.user, store.getPendingResetUserIds()),
+          customer: sanitizeAdminCustomer(
+            issued.user,
+            store.getPendingResetUserIds(),
+            store.getSellersMap()
+          ),
           messageMg:
             'Voaforona ny teny miafina vonjimaika (manan-kery 24 ora). Alefaso amin’ny mpanjifa izany ary tsy hiseho intsony rehefa akatona.',
         });

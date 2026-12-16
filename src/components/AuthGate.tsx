@@ -45,6 +45,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [setupKey, setSetupKey] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [sellerCode, setSellerCode] = useState('');
   const [resetToken, setResetToken] = useState(initialResetToken || '');
 
   const [busy, setBusy] = useState(false);
@@ -163,10 +164,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
 
     setBusy(true);
+    const trimmedCode = sellerCode.trim().toUpperCase();
     const res = await registerCustomerRequest({
       email: email.trim(),
       fullName: fullName.trim(),
       password,
+      ...(trimmedCode ? { sellerCode: trimmedCode } : {}),
     });
     setBusy(false);
 
@@ -176,6 +179,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
     setPassword('');
     setConfirmPassword('');
+    setSellerCode('');
     setSuccessMsg(
       res.messageMg ||
         'Voaray ny fangatahana. Mila fankatoavana avy amin’ny mpitantana aloha vao afaka miditra.'
@@ -409,7 +413,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     className={`min-h-[40px] rounded-md px-2 py-1.5 text-xs font-semibold transition-colors ${
                       mode === 'login'
                         ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        : 'bg-transparent text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     Hiditra
@@ -420,7 +424,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     className={`min-h-[40px] rounded-md px-2 py-1.5 text-xs font-semibold transition-colors ${
                       mode === 'register'
                         ? 'bg-white text-slate-900 shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900'
+                        : 'bg-transparent text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     Hangataka kaonty
@@ -549,6 +553,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       onChange={(e) => setConfirmPassword(e.target.value)}
                       className="tv-input"
                     />
+                  </div>
+
+                  <div className="min-w-0">
+                    <label htmlFor="reg-seller-code" className="block text-xs font-medium text-slate-700">
+                      Kaodin’ny mpivarotra (raha misy)
+                    </label>
+                    <input
+                      id="reg-seller-code"
+                      type="text"
+                      autoComplete="off"
+                      value={sellerCode}
+                      onChange={(e) => setSellerCode(e.target.value)}
+                      placeholder="Ohatra: TV-AB12-CD34 (tsy voatery)"
+                      className="tv-input font-mono uppercase"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Avelao ho foana raha nividy na nahita ny TantanaVola tsy miankina tamin’ny mpivarotra ianao.
+                    </p>
                   </div>
 
                   <button

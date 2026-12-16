@@ -139,3 +139,42 @@ test('login rate limit locks after 5 consecutive failures and gas PIN hash match
   assert.equal(gasHash.length, 64);
   assert.equal(gasHash, hashGasPinCompat('pin-secret', 'salt-1'));
 });
+
+import {
+  computeCommissionAmount,
+  generateUniqueSellerCode,
+  isValidSellerCode,
+  normalizeSellerCode,
+} from './authCore.ts';
+
+test('seller code generator produces unique high-entropy codes and validates formats', () => {
+  const seen = new Set<string>();
+  for (let i = 0; i < 40; i++) {
+    const code = generateUniqueSellerCode(seen);
+    assert.equal(isValidSellerCode(code), true);
+    assert.equal(seen.has(code), false);
+    seen.add(code);
+  }
+  assert.equal(normalizeSellerCode('  tv-ab12-cd34 '), 'TV-AB12-CD34');
+  assert.equal(isValidSellerCode('TV-AB12-CD34'), true);
+  assert.equal(isValidSellerCode('AB'), false);
+  assert.equal(isValidSellerCode('bad code!'), false);
+});
+
+test('computeCommissionAmount computes fixed and percentage commissions without inventing defaults', () => {
+  assert.deepEqual(
+    computeCommissionAmount({ mode: 'fixed', fixedAmount: 0, percentage: 0, defaultPurchaseAmount: 0 }),
+    { amount: 0, appliedRate: 0, effectivePurchaseAmount: 0 }
+  );
+  assert.deepEqual(
+    computeCommissionAmount({ mode: 'fixed', fixedAmount: 10000, percentage: 0, defaultPurchaseAmount: 50000 }),
+    { amount: 10000, appliedRate: 10000, effectivePurchaseAmount: 50000 }
+  );
+  assert.deepEqual(
+    computeCommissionAmount(
+      { mode: 'percent', fixedAmount: 0, percentage: 15, defaultPurchaseAmount: 40000 },
+      60000
+    ),
+    { amount: 9000, appliedRate: 15, effectivePurchaseAmount: 60000 }
+  );
+});

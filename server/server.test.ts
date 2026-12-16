@@ -471,3 +471,358 @@ test('full centralized backend: access control, customer ledger isolation, temp 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('seller referral codes, commission eligibility & workflow, anti-tampering, legacy migration tracking, and backup/restore', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tantanavola-seller-test-'));
+  const originalFetch = globalThis.fetch;
+  const testSetupKey = 'SellerTestKey!2026';
+  const server = await new Promise<http.Server>((resolve) => {
+    const { app, store } = createServerApp({ dataDir: tmpDir, adminSetupKey: testSetupKey });
+    // Seed a legacy GAS user directly in store to verify migration failure observability cleanly
+    void store.createUserInternal({
+      email: 'legacy@example.mg',
+      fullName: 'Mpanjifa Taloha',
+      password: 'LegacyUser!2026',
+      role: 'customer',
+      status: 'active',
+      webAppUrl: 'https://script.google.com/macros/s/FAKE_LEGACY_ENDPOINT/exec',
+      gasCustomerId: 'legacy-slug-1',
+    });
+    const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+
+  try {
+    const address = server.address() as { port: number };
+    const baseUrl = `http://127.0.0.1:${address.port}`;
+
+    const api = async (
+      route: string,
+      opts: { method?: string; body?: unknown; cookie?: string | null } = {}
+    ) => {
+      const headers: Record<string, string> = {};
+      if (opts.method && opts.method !== 'GET') {
+        headers['X-Requested-With'] = 'TantanaVola-App';
+      }
+      if (opts.body !== undefined) {
+        headers['Content-Type'] = 'application/json';
+      }
+      if (opts.cookie) {
+        headers['Cookie'] = opts.cookie;
+      }
+      const res = await originalFetch(`${baseUrl}${route}`, {
+        method: opts.method || 'GET',
+        headers,
+        body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      });
+      const json = (await res.json()) as Record<string, unknown>;
+      return {
+        status: res.status,
+        setCookie: res.headers.get('set-cookie'),
+        json,
+      };
+    };
+
+    // Bootstrap Admin
+    const boot = await api('/api/auth/bootstrap-admin', {
+      method: 'POST',
+      body: {
+        email: 'admin@tantanavola.mg',
+        fullName: 'Mpitantana',
+        password: 'AdminSeller!2026',
+        setupKey: testSetupKey,
+      },
+    });
+    assert.equal(boot.status, 201);
+    const adminCookie = extractCookieValue(boot.setCookie);
+    assert.ok(adminCookie);
+
+    // 1. Default commission config starts at 0 (never invented)
+    const initialCommRes = await api('/api/admin/commissions', { cookie: adminCookie });
+    assert.equal(initialCommRes.status, 200);
+    assert.equal(
+      (initialCommRes.json.commissionConfig as { fixedAmount: number }).fixedAmount,
+      0
+    );
+
+    // Admin configures fixed 12,000 Ar commission
+    const cfgRes = await api('/api/admin/commission-config', {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { mode: 'fixed', fixedAmount: 12000, defaultPurchaseAmount: 50000 },
+    });
+    assert.equal(cfgRes.status, 200);
+
+    // 2. Admin creates Seller 1 (auto-generated code) & Seller 2 (inactive)
+    const createSel1 = await api('/api/admin/sellers', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: {
+        fullName: 'Hery Mpivarotra',
+        email: 'hery.seller@example.mg',
+        phone: '0341234567',
+      },
+    });
+    assert.equal(createSel1.status, 201);
+    const sel1 = createSel1.json.seller as { id: string; code: string; active: boolean };
+    assert.match(sel1.code, /^TV-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.equal(sel1.active, true);
+
+    const createSel2 = await api('/api/admin/sellers', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: {
+        fullName: 'Mpivarotra Naato',
+        code: 'TV-INACTIVE-01',
+        active: false,
+      },
+    });
+    assert.equal(createSel2.status, 201);
+
+    // Duplicate seller code rejected
+    const dupSellerCode = await api('/api/admin/sellers', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { fullName: 'Hafa', code: sel1.code.toLowerCase() },
+    });
+    assert.equal(dupSellerCode.status, 409);
+
+    // 3. Invalid, inactive, and self-referral seller codes rejected cleanly
+    const badCodeReg = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'c1@example.mg',
+        fullName: 'Mpanjifa 1',
+        password: 'Password!2026',
+        sellerCode: 'TV-DOES-NOT-EXIST',
+      },
+    });
+    assert.equal(badCodeReg.status, 400);
+    assert.equal(badCodeReg.json.errorCode, 'INVALID_SELLER_CODE');
+
+    const inactiveCodeReg = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'c1@example.mg',
+        fullName: 'Mpanjifa 1',
+        password: 'Password!2026',
+        sellerCode: 'TV-INACTIVE-01',
+      },
+    });
+    assert.equal(inactiveCodeReg.status, 400);
+    assert.equal(inactiveCodeReg.json.errorCode, 'INACTIVE_SELLER_CODE');
+
+    const selfRefReg = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'hery.seller@example.mg',
+        fullName: 'Hery Self',
+        password: 'Password!2026',
+        sellerCode: sel1.code,
+      },
+    });
+    assert.equal(selfRefReg.status, 400);
+    assert.equal(selfRefReg.json.errorCode, 'SELF_REFERRAL_NOT_ALLOWED');
+
+    // 4. Customer registration WITHOUT seller code succeeds as independent pending customer
+    const regIndep = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'indep@example.mg',
+        fullName: 'Mpanjifa Tsy Miankina',
+        password: 'IndepPassword!2026',
+        referredBySellerId: sel1.id, // Spoofed client attribution MUST be ignored!
+      },
+    });
+    assert.equal(regIndep.status, 201);
+    assert.equal(regIndep.json.referredBySellerCode, undefined);
+
+    // 5. Customer registration WITH valid seller code (lowercase accepted & normalized)
+    const regRef = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'referred@example.mg',
+        fullName: 'Mpanjifa Nentina',
+        password: 'RefPassword!2026',
+        sellerCode: sel1.code.toLowerCase(),
+      },
+    });
+    assert.equal(regRef.status, 201);
+    assert.equal(regRef.json.referredBySellerCode, sel1.code);
+
+    // Duplicate email rejected
+    const dupReg = await api('/api/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'referred@example.mg',
+        fullName: 'Duplicate',
+        password: 'RefPassword!2026',
+      },
+    });
+    assert.equal(dupReg.status, 409);
+
+    // Pending registration creates ZERO commissions
+    const commsAfterPending = await api('/api/admin/commissions', { cookie: adminCookie });
+    assert.equal((commsAfterPending.json.commissions as unknown[]).length, 0);
+
+    // Find customer IDs from admin list
+    const listCusts = await api('/api/admin/customers', { cookie: adminCookie });
+    const custs = listCusts.json.customers as Array<{
+      id: string;
+      email: string;
+      referredBySellerId?: string;
+      referredBySellerCode?: string;
+      purchaseConfirmed: boolean;
+      hasLegacyGasBinding: boolean;
+      legacyMigrationStatus: string;
+    }>;
+    const indepCust = custs.find((c) => c.email === 'indep@example.mg')!;
+    const refCust = custs.find((c) => c.email === 'referred@example.mg')!;
+    const legacyCust = custs.find((c) => c.email === 'legacy@example.mg')!;
+
+    assert.equal(indepCust.referredBySellerId, undefined);
+    assert.equal(refCust.referredBySellerId, sel1.id);
+    assert.equal(refCust.referredBySellerCode, sel1.code);
+    assert.equal(refCust.purchaseConfirmed, false);
+    assert.equal(legacyCust.hasLegacyGasBinding, true);
+    assert.equal(legacyCust.legacyMigrationStatus, 'pending');
+    assert.equal('webAppUrl' in legacyCust, false);
+
+    // 6. Approving WITHOUT purchaseConfirmed=true must NOT create commission yet
+    const activateNoConfirm = await api(`/api/admin/customers/${refCust.id}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'active', purchaseConfirmed: false },
+    });
+    assert.equal(activateNoConfirm.status, 200);
+    assert.equal(activateNoConfirm.json.commissionCreated, undefined);
+    assert.equal(
+      ((await api('/api/admin/commissions', { cookie: adminCookie })).json.commissions as unknown[])
+        .length,
+      0
+    );
+
+    // 7. Confirming purchase + active status creates exactly ONE commission
+    const confirmPurchase = await api(`/api/admin/customers/${refCust.id}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'active', purchaseConfirmed: true, purchaseAmount: 50000 },
+    });
+    assert.equal(confirmPurchase.status, 200);
+    const createdComm = confirmPurchase.json.commissionCreated as {
+      id: string;
+      amount: number;
+      status: string;
+      sellerId: string;
+    };
+    assert.ok(createdComm);
+    assert.equal(createdComm.amount, 12000);
+    assert.equal(createdComm.status, 'pending');
+    assert.equal(createdComm.sellerId, sel1.id);
+
+    // Re-approving / calling PATCH again must NOT create a duplicate commission
+    const repeatConfirm = await api(`/api/admin/customers/${refCust.id}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'active', purchaseConfirmed: true, purchaseAmount: 50000 },
+    });
+    assert.equal(repeatConfirm.status, 200);
+    assert.equal(repeatConfirm.json.commissionCreated, undefined);
+    assert.equal(
+      ((await api('/api/admin/commissions', { cookie: adminCookie })).json.commissions as unknown[])
+        .length,
+      1
+    );
+
+    // 8. Referred customer can log in with their own password (NOT forced to change) & cannot access admin APIs
+    const loginRef = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'referred@example.mg', password: 'RefPassword!2026' },
+    });
+    assert.equal(loginRef.status, 200);
+    assert.equal((loginRef.json.user as { mustChangePassword: boolean }).mustChangePassword, false);
+    const refCookie = extractCookieValue(loginRef.setCookie);
+    assert.equal((await api('/api/admin/sellers', { cookie: refCookie })).status, 403);
+    assert.equal((await api('/api/admin/commissions', { cookie: refCookie })).status, 403);
+
+    // 9. Commission workflow: pending -> approved -> paid; paid commission cannot be tampered with
+    const approveComm = await api(`/api/admin/commissions/${createdComm.id}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'approved', notes: 'Voamarina ny kaomisiona' },
+    });
+    assert.equal(approveComm.status, 200);
+    assert.equal((approveComm.json.commission as { status: string }).status, 'approved');
+
+    const payComm = await api(`/api/admin/commissions/${createdComm.id}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'paid' },
+    });
+    assert.equal(payComm.status, 200);
+    assert.equal((payComm.json.commission as { status: string }).status, 'paid');
+
+    const tamperPaid = await api(`/api/admin/commissions/${createdComm.id}`, {
+      method: 'PATCH',
+      cookie: adminCookie,
+      body: { status: 'cancelled', amount: 999999 },
+    });
+    assert.equal(tamperPaid.status, 400);
+    assert.equal(tamperPaid.json.errorCode, 'COMMISSION_FINALIZED');
+
+    // Verify Seller stats updated accurately
+    const sellersAfterPay = await api('/api/admin/sellers', { cookie: adminCookie });
+    const sel1Stats = (sellersAfterPay.json.sellers as Array<{
+      id: string;
+      totalReferredCustomers: number;
+      approvedCustomersCount: number;
+      paidCommissionTotal: number;
+      unpaidCommissionTotal: number;
+    }>).find((s) => s.id === sel1.id)!;
+    assert.equal(sel1Stats.totalReferredCustomers, 1);
+    assert.equal(sel1Stats.approvedCustomersCount, 1);
+    assert.equal(sel1Stats.paidCommissionTotal, 12000);
+    assert.equal(sel1Stats.unpaidCommissionTotal, 0);
+
+    // 10. Legacy GAS migration failure tracking: mock fetch failing on script.google.com, pull succeeds centrally & records failed status
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (urlStr.startsWith('https://script.google.com/')) {
+        throw new Error('GAS endpoint unreachable test');
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+
+    const legacyLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'legacy@example.mg', password: 'LegacyUser!2026' },
+    });
+    assert.equal(legacyLogin.status, 200);
+    const legacyCookie = extractCookieValue(legacyLogin.setCookie);
+    const legacyPull = await api('/api/sync/pull', { method: 'POST', cookie: legacyCookie, body: {} });
+    assert.equal(legacyPull.status, 200);
+
+    const custsAfterPull = (await api('/api/admin/customers', { cookie: adminCookie })).json
+      .customers as Array<{ email: string; legacyMigrationStatus: string }>;
+    assert.equal(
+      custsAfterPull.find((c) => c.email === 'legacy@example.mg')?.legacyMigrationStatus,
+      'failed'
+    );
+
+    // 11. Centralized Backup exports sellers, commissionConfig & commissions and restores them cleanly
+    const fullBackup = await api('/api/admin/backup', { cookie: adminCookie });
+    assert.equal(fullBackup.status, 200);
+    const bkp = fullBackup.json.backup as { sellers: unknown[]; commissions: unknown[] };
+    assert.equal(bkp.sellers.length, 2);
+    assert.equal(bkp.commissions.length, 1);
+    const restoreFull = await api('/api/admin/restore', {
+      method: 'POST',
+      cookie: adminCookie,
+      body: { backup: fullBackup.json.backup },
+    });
+    assert.equal(restoreFull.status, 200);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
