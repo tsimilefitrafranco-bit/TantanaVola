@@ -1,6 +1,6 @@
 import type { LedgerData, SyncOperation } from '../types/finance';
 
-export interface GasApiResponse<T = unknown> {
+export interface CentralSyncResponse<T = unknown> {
   ok: boolean;
   data?: T;
   errorCode?: string;
@@ -8,6 +8,7 @@ export interface GasApiResponse<T = unknown> {
   serverVersion?: string;
   timestamp?: string;
   authRevoked?: boolean;
+  passwordChangeRequired?: boolean;
 }
 
 const API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
@@ -15,7 +16,7 @@ const API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/,
 async function callProtectedSyncEndpoint<T>(
   endpoint: '/api/sync/ping' | '/api/sync/pull' | '/api/sync/batch',
   body: Record<string, unknown> = {}
-): Promise<GasApiResponse<T>> {
+): Promise<CentralSyncResponse<T>> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutId = controller ? setTimeout(() => controller.abort(), 20000) : null;
 
@@ -33,14 +34,25 @@ async function callProtectedSyncEndpoint<T>(
     if (timeoutId) clearTimeout(timeoutId);
 
     const rawText = await response.text();
-    let parsed: GasApiResponse<T> | null = null;
+    let parsed: CentralSyncResponse<T> | null = null;
     try {
-      parsed = JSON.parse(rawText) as GasApiResponse<T>;
+      parsed = JSON.parse(rawText) as CentralSyncResponse<T>;
     } catch {
       return {
         ok: false,
         errorCode: `HTTP_${response.status}`,
         messageMg: 'Tsy nahazo valiny ara-dalàna avy amin’ny lohamilina.',
+      };
+    }
+
+    if (response.status === 403 && parsed?.errorCode === 'PASSWORD_CHANGE_REQUIRED') {
+      return {
+        ok: false,
+        passwordChangeRequired: true,
+        errorCode: 'PASSWORD_CHANGE_REQUIRED',
+        messageMg:
+          parsed.messageMg ||
+          'Mila manova ny teny miafina vonjimaika aloha ianao vao afaka mampifanaraka angona.',
       };
     }
 
@@ -69,26 +81,28 @@ async function callProtectedSyncEndpoint<T>(
       ok: false,
       errorCode: 'NETWORK_ERROR',
       messageMg:
-        'Tsy afaka nifandray tamin’ny aterineto na tamin’ny Google Sheets. Voatahiry eto an-toerana ny angona.',
+        'Tsy afaka nifandray tamin’ny aterineto na tamin’ny lohamilina TantanaVola. Voatahiry eto an-toerana ny angona.',
     };
   }
 }
 
-export async function pingGasBackend(): Promise<
-  GasApiResponse<{ customerId: string; backendVersion: string }>
+export async function pingCentralSync(): Promise<
+  CentralSyncResponse<{ customerId: string; backendVersion: string }>
 > {
   return callProtectedSyncEndpoint('/api/sync/ping');
 }
 
-export async function pullGasLedger(): Promise<GasApiResponse<{ ledger: LedgerData | null }>> {
+export async function pullCentralLedger(): Promise<
+  CentralSyncResponse<{ ledger: LedgerData | null; updatedAt?: string | null }>
+> {
   return callProtectedSyncEndpoint('/api/sync/pull');
 }
 
-export async function pushSyncBatchToGas(
+export async function pushSyncBatchToServer(
   operations: SyncOperation[],
   snapshotLedger: LedgerData
 ): Promise<
-  GasApiResponse<{
+  CentralSyncResponse<{
     appliedOpIds: string[];
     skippedOpIds: string[];
     mergedLedger?: LedgerData;

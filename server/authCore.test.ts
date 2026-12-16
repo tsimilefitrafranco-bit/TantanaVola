@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   computeNextLoginRateLimit,
+  generateSecureTemporaryPassword,
   hashGasPinCompat,
   hashPasswordScrypt,
   isStrictGasWebAppUrl,
+  sanitizeAdminCustomer,
   sanitizePublicUser,
   signSessionToken,
   verifyPasswordScrypt,
@@ -69,7 +71,7 @@ test('SSRF protection permits only HTTPS Google Apps Script domains and rejects 
   }
 });
 
-test('sanitizePublicUser strips hashes, salts, and private Google Apps Script bindings', () => {
+test('sanitizePublicUser and sanitizeAdminCustomer strip hashes, salts, and legacy Google Apps Script bindings', () => {
   const internalUser: ServerUserRecord = {
     id: 'usr_cust_a',
     email: 'a@example.com',
@@ -77,6 +79,8 @@ test('sanitizePublicUser strips hashes, salts, and private Google Apps Script bi
     role: 'customer',
     status: 'active',
     purchaseType: 'one_time',
+    mustChangePassword: true,
+    tempPasswordExpiresAt: 1_800_000_000_000,
     passwordHash: 'secret_hash_hex',
     passwordSalt: 'secret_salt_hex',
     gasCustomerId: 'cust_a_slug',
@@ -86,12 +90,15 @@ test('sanitizePublicUser strips hashes, salts, and private Google Apps Script bi
     gasPinSalt: 'secret_gas_pin_salt',
     tokenVersion: 3,
     failedLoginAttempts: 0,
+    lastLoginAt: '2026-01-02T00:00:00.000Z',
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
   };
 
   const dto = sanitizePublicUser(internalUser) as unknown as Record<string, unknown>;
-  assert.equal(dto.hasRemoteSync, true);
+  assert.equal(dto.hasCentralSync, true);
+  assert.equal(dto.mustChangePassword, true);
+  assert.equal(dto.lastLoginAt, '2026-01-02T00:00:00.000Z');
   assert.equal(dto.passwordHash, undefined);
   assert.equal(dto.passwordSalt, undefined);
   assert.equal(dto.webAppUrl, undefined);
@@ -99,6 +106,23 @@ test('sanitizePublicUser strips hashes, salts, and private Google Apps Script bi
   assert.equal(dto.gasPinHash, undefined);
   assert.equal(dto.gasPinSalt, undefined);
   assert.equal(dto.gasCustomerId, undefined);
+
+  const adminDto = sanitizeAdminCustomer(internalUser) as unknown as Record<string, unknown>;
+  assert.equal(adminDto.mustChangePassword, true);
+  assert.equal(adminDto.passwordHash, undefined);
+  assert.equal(adminDto.webAppUrl, undefined);
+  assert.equal(adminDto.spreadsheetId, undefined);
+});
+
+test('generateSecureTemporaryPassword creates 12-char mixed-entropy passwords', () => {
+  const p1 = generateSecureTemporaryPassword();
+  const p2 = generateSecureTemporaryPassword();
+  assert.equal(p1.length, 12);
+  assert.notEqual(p1, p2);
+  assert.match(p1, /[A-Z]/);
+  assert.match(p1, /[a-z]/);
+  assert.match(p1, /[2-9]/);
+  assert.match(p1, /[@#$%*!?]/);
 });
 
 test('login rate limit locks after 5 consecutive failures and gas PIN hash matches 1000-round digest', () => {

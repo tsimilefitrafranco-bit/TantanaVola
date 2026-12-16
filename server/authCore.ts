@@ -3,6 +3,32 @@ import crypto from 'node:crypto';
 export type UserRole = 'admin' | 'customer';
 export type AccountLicenseStatus = 'pending' | 'active' | 'suspended' | 'revoked';
 
+export type AuditActionType =
+  | 'customer_created'
+  | 'customer_approved'
+  | 'customer_suspended'
+  | 'customer_reactivated'
+  | 'customer_blocked'
+  | 'customer_updated'
+  | 'customer_deleted'
+  | 'password_reset_temp'
+  | 'password_reset_token'
+  | 'password_forgot_request'
+  | 'password_changed'
+  | 'backup_exported'
+  | 'backup_restored';
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  actorEmail: string;
+  action: AuditActionType;
+  targetUserId?: string;
+  targetEmail?: string;
+  summaryMg: string;
+}
+
 export interface ServerUserRecord {
   id: string;
   email: string;
@@ -12,16 +38,20 @@ export interface ServerUserRecord {
   purchaseType: 'one_time';
   passwordHash: string;
   passwordSalt: string;
-  gasCustomerId: string;
-  webAppUrl: string;
-  spreadsheetId: string;
-  gasPinHash: string;
-  gasPinSalt: string;
+  mustChangePassword?: boolean;
+  tempPasswordExpiresAt?: number;
+  // Legacy optional fields kept read-only for backward compatibility & non-destructive migration
+  gasCustomerId?: string;
+  webAppUrl?: string;
+  spreadsheetId?: string;
+  gasPinHash?: string;
+  gasPinSalt?: string;
   tokenVersion: number;
   failedLoginAttempts: number;
   lockedUntil?: number;
   activatedAt?: string;
   revokedAt?: string;
+  lastLoginAt?: string;
   lastSyncedAt?: string;
   notes?: string;
   createdAt: string;
@@ -53,8 +83,10 @@ export interface PublicUserDto {
   role: UserRole;
   status: AccountLicenseStatus;
   purchaseType: 'one_time';
-  hasRemoteSync: boolean;
+  hasCentralSync: boolean;
+  mustChangePassword: boolean;
   activatedAt?: string;
+  lastLoginAt?: string;
   lastSyncedAt?: string;
   createdAt: string;
 }
@@ -66,13 +98,12 @@ export interface AdminCustomerDto {
   role: UserRole;
   status: AccountLicenseStatus;
   purchaseType: 'one_time';
-  gasCustomerId: string;
-  webAppUrl: string;
-  spreadsheetId: string;
-  hasGasConfigured: boolean;
   hasPendingResetRequest: boolean;
+  mustChangePassword: boolean;
+  tempPasswordExpiresAt?: number;
   activatedAt?: string;
   revokedAt?: string;
+  lastLoginAt?: string;
   lastSyncedAt?: string;
   notes?: string;
   createdAt: string;
@@ -81,6 +112,7 @@ export interface AdminCustomerDto {
 
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 export const RESET_TOKEN_TTL_MS = 15 * 60 * 1000; // 15 minutes
+export const TEMP_PASSWORD_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 export const LOGIN_MAX_ATTEMPTS = 5;
 export const LOGIN_LOCKOUT_MS = 5 * 60 * 1000; // 5 minutes
 
@@ -98,12 +130,39 @@ export function isStrongEnoughPassword(password: string): boolean {
 }
 
 export function isValidCustomerSlug(id: string): boolean {
-  return /^[a-zA-Z0-9_-]{3,48}$/.test(String(id || '').trim());
+  return /^[a-zA-Z0-9_-]{3,64}$/.test(String(id || '').trim());
 }
 
 /**
- * Strict SSRF-safe check for Google Apps Script Web App URLs.
- * Only permits HTTPS URLs hosted on script.google.com or script.googleusercontent.com.
+ * Generates a high-entropy 12-character temporary password without ambiguous characters.
+ */
+export function generateSecureTemporaryPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '@#$%*!?';
+  const all = upper + lower + digits + symbols;
+
+  const chars: string[] = [
+    upper[crypto.randomInt(upper.length)],
+    lower[crypto.randomInt(lower.length)],
+    digits[crypto.randomInt(digits.length)],
+    symbols[crypto.randomInt(symbols.length)],
+  ];
+  for (let i = chars.length; i < 12; i++) {
+    chars.push(all[crypto.randomInt(all.length)]);
+  }
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+/**
+ * Strict SSRF-safe check retained only for one-time non-destructive import of legacy Apps Script data.
  */
 export function isStrictGasWebAppUrl(rawUrl: string): boolean {
   const trimmed = String(rawUrl || '').trim();
@@ -175,9 +234,6 @@ export function constantTimeEqualHex(a: string, b: string): boolean {
   }
 }
 
-/**
- * Generates an iterated salted SHA-256 hash matching apps-script/Code.gs Utilities.computeDigest compatibility.
- */
 export function hashGasPinCompat(secret: string, salt: string): string {
   let current = `${salt}:${secret}`;
   for (let i = 0; i < 1000; i++) {
@@ -257,8 +313,10 @@ export function sanitizePublicUser(user: ServerUserRecord): PublicUserDto {
     role: user.role,
     status: user.status,
     purchaseType: user.purchaseType,
-    hasRemoteSync: Boolean(user.webAppUrl && isStrictGasWebAppUrl(user.webAppUrl)),
+    hasCentralSync: true,
+    mustChangePassword: Boolean(user.mustChangePassword),
     activatedAt: user.activatedAt,
+    lastLoginAt: user.lastLoginAt,
     lastSyncedAt: user.lastSyncedAt,
     createdAt: user.createdAt,
   };
@@ -275,13 +333,12 @@ export function sanitizeAdminCustomer(
     role: user.role,
     status: user.status,
     purchaseType: user.purchaseType,
-    gasCustomerId: user.gasCustomerId,
-    webAppUrl: user.webAppUrl,
-    spreadsheetId: user.spreadsheetId,
-    hasGasConfigured: Boolean(user.webAppUrl && isStrictGasWebAppUrl(user.webAppUrl)),
     hasPendingResetRequest: pendingResetUserIds ? pendingResetUserIds.has(user.id) : false,
+    mustChangePassword: Boolean(user.mustChangePassword),
+    tempPasswordExpiresAt: user.tempPasswordExpiresAt,
     activatedAt: user.activatedAt,
     revokedAt: user.revokedAt,
+    lastLoginAt: user.lastLoginAt,
     lastSyncedAt: user.lastSyncedAt,
     notes: user.notes,
     createdAt: user.createdAt,

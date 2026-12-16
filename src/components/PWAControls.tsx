@@ -122,7 +122,7 @@ export const PWAUpdateBanner: React.FC = () => {
 interface SyncStatusBadgeProps {
   status: 'offline' | 'online_local' | 'syncing' | 'synced' | 'pending' | 'error';
   pendingCount: number;
-  mode: 'local' | 'gas';
+  mode: 'local' | 'cloud';
   onRetrySync?: () => void;
 }
 
@@ -183,7 +183,7 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
     );
   }
 
-  if (status === 'pending' && mode === 'gas') {
+  if (status === 'pending' && mode === 'cloud') {
     return (
       <button
         type="button"
@@ -198,7 +198,7 @@ export const SyncStatusBadge: React.FC<SyncStatusBadgeProps> = ({
     );
   }
 
-  if (status === 'synced' && mode === 'gas') {
+  if (status === 'synced' && mode === 'cloud') {
     return (
       <span
         role="status"

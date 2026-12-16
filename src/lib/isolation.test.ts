@@ -15,9 +15,8 @@ test('multi-customer isolation: Customer A, Customer B, and Customer C remain st
     {
       customerId: 'mpanjifa_A',
       customerName: 'Mpanjifa A',
-      mode: 'gas' as const,
-      webAppUrl: 'https://script.google.com/macros/s/AKfycbCustomerA/exec',
-      backendVersion: '1.0.0',
+      mode: 'cloud' as const,
+      backendVersion: '2.0.0-central',
       pinEnabled: false,
       failedAttempts: 0,
       createdAt: '2026-12-13T00:00:00Z',
@@ -26,9 +25,8 @@ test('multi-customer isolation: Customer A, Customer B, and Customer C remain st
     {
       customerId: 'mpanjifa_B',
       customerName: 'Mpanjifa B',
-      mode: 'gas' as const,
-      webAppUrl: 'https://script.google.com/macros/s/AKfycbCustomerB/exec',
-      backendVersion: '1.0.0',
+      mode: 'cloud' as const,
+      backendVersion: '2.0.0-central',
       pinEnabled: false,
       failedAttempts: 0,
       createdAt: '2026-12-13T00:00:00Z',
@@ -38,8 +36,7 @@ test('multi-customer isolation: Customer A, Customer B, and Customer C remain st
       customerId: 'mpanjifa_C',
       customerName: 'Mpanjifa C',
       mode: 'local' as const,
-      webAppUrl: '',
-      backendVersion: '1.0.0',
+      backendVersion: '2.0.0-central',
       pinEnabled: false,
       failedAttempts: 0,
       createdAt: '2026-12-13T00:00:00Z',
@@ -75,8 +72,8 @@ test('multi-customer isolation: Customer A, Customer B, and Customer C remain st
   const cfgA = await getCustomerConfig('mpanjifa_A');
   const cfgB = await getCustomerConfig('mpanjifa_B');
   const cfgC = await getCustomerConfig('mpanjifa_C');
-  assert.equal(cfgA?.webAppUrl, 'https://script.google.com/macros/s/AKfycbCustomerA/exec');
-  assert.equal(cfgB?.webAppUrl, 'https://script.google.com/macros/s/AKfycbCustomerB/exec');
+  assert.equal(cfgA?.mode, 'cloud');
+  assert.equal(cfgB?.mode, 'cloud');
   assert.equal(cfgC?.mode, 'local');
 
   const ledA = await loadCustomerLedger('mpanjifa_A');

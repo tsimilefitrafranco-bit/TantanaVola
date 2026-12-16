@@ -1,8 +1,11 @@
+import type { LedgerData, SyncOperation } from '../src/types/finance.ts';
 import {
   type AccountLicenseStatus,
   type ServerUserRecord,
   SESSION_TTL_MS,
+  TEMP_PASSWORD_TTL_MS,
   computeNextLoginRateLimit,
+  generateSecureTemporaryPassword,
   isStrictGasWebAppUrl,
   isStrongEnoughPassword,
   isValidEmail,
@@ -14,17 +17,17 @@ import {
   verifyPasswordScrypt,
   verifySessionToken,
 } from './authCore.ts';
+import { invalidateUserGasSession, proxyPullUserLedger } from './gasProxy.ts';
 import {
-  invalidateUserGasSession,
-  proxyInitUserGas,
-  proxyPingUserGas,
-  proxyPullUserLedger,
-  proxySyncBatchUserLedger,
-} from './gasProxy.ts';
+  CentralizedLedgerRepository,
+  type CustomerLedgerRepository,
+  type StoredCustomerLedger,
+  isSafeUserId,
+} from './ledgerRepository.ts';
 import { ServerAuthStore, isStorageError } from './store.ts';
 
 const SESSION_COOKIE_NAME = 'tv_session';
-const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
 
 export interface NormalizedApiRequest {
   method: string;
@@ -132,10 +135,18 @@ function resolveAppOrigin(headers: Record<string, string>): string {
     .replace(/\/+$/, '');
   if (envUrl && /^https?:\/\//i.test(envUrl)) return envUrl;
   const proto = isHttpsRequest(headers) ? 'https' : 'http';
-  const host = (getHeader(headers, 'x-forwarded-host') || getHeader(headers, 'host') || 'localhost:3000')
+  const host = (
+    getHeader(headers, 'x-forwarded-host') ||
+    getHeader(headers, 'host') ||
+    'localhost:3000'
+  )
     .split(',')[0]
     .trim();
   return `${proto}://${host}`;
+}
+
+function isRecoveryEmailConfigured(): boolean {
+  return Boolean((process.env.RESEND_API_KEY || '').trim() && (process.env.MAIL_FROM || '').trim());
 }
 
 async function sendRecoveryEmailIfConfigured(
@@ -162,7 +173,10 @@ async function sendRecoveryEmailIfConfigured(
     });
     return res.ok;
   } catch (err) {
-    console.error('[TantanaVola] Failed sending recovery email:', err instanceof Error ? err.message : err);
+    console.error(
+      '[TantanaVola] Failed sending recovery email:',
+      err instanceof Error ? err.message : err
+    );
     return false;
   }
 }
@@ -171,15 +185,17 @@ export class ApiRuntimeContext {
   readonly bootstrapFailures = new Map<string, { count: number; lockedUntil?: number }>();
 }
 
-function parseJsonPayload(req: NormalizedApiRequest): {
-  ok: true;
-  data: Record<string, unknown>;
-} | {
-  ok: false;
-  statusCode: number;
-  errorCode: string;
-  messageMg: string;
-} {
+function parseJsonPayload(req: NormalizedApiRequest):
+  | {
+      ok: true;
+      data: Record<string, unknown>;
+    }
+  | {
+      ok: false;
+      statusCode: number;
+      errorCode: string;
+      messageMg: string;
+    } {
   if (req.parsedBody !== undefined) {
     if (req.parsedBody && typeof req.parsedBody === 'object' && !Array.isArray(req.parsedBody)) {
       return { ok: true, data: req.parsedBody as Record<string, unknown> };
@@ -215,10 +231,13 @@ function parseJsonPayload(req: NormalizedApiRequest): {
 export async function handleApiRequest(
   req: NormalizedApiRequest,
   store: ServerAuthStore,
-  runtimeCtx: ApiRuntimeContext = new ApiRuntimeContext()
+  runtimeCtx: ApiRuntimeContext = new ApiRuntimeContext(),
+  ledgerRepo?: CustomerLedgerRepository
 ): Promise<NormalizedApiResponse> {
   const method = (req.method || 'GET').toUpperCase();
   const apiPath = normalizeApiPath(req.path);
+  const activeLedgerRepo =
+    ledgerRepo ?? new CentralizedLedgerRepository({ dataDir: store.getDataDir() });
 
   const baseHeaders: Record<string, string> = {
     'X-Content-Type-Options': 'nosniff',
@@ -259,14 +278,16 @@ export async function handleApiRequest(
   }
 
   try {
-    // Health endpoint verifies active storage availability (Netlify Blobs strong consistency or local disk)
+    // Health endpoint verifies active storage availability for BOTH auth and centralized ledgers
     if (method === 'GET' && apiPath === '/api/health') {
       const health = await store.checkHealth();
+      await activeLedgerRepo.checkHealth();
       return respond(200, {
         ok: true,
         service: 'TantanaVola',
         storage: health.storage,
         consistency: health.storage === 'netlify-blobs-strong' ? 'strong' : 'local',
+        centralizedLedgers: true,
         needsAdminSetup: store.needsAdminSetup(),
       });
     }
@@ -444,7 +465,8 @@ export async function handleApiRequest(
         });
       }
 
-      const clientIp = req.ip || getHeader(req.headers, 'x-nf-client-connection-ip') || 'unknown';
+      const clientIp =
+        req.ip || getHeader(req.headers, 'x-nf-client-connection-ip') || 'unknown';
       const rl = runtimeCtx.bootstrapFailures.get(clientIp);
       const nowMs = Date.now();
       if (rl?.lockedUntil && rl.lockedUntil > nowMs) {
@@ -469,7 +491,8 @@ export async function handleApiRequest(
         return respond(403, {
           ok: false,
           errorCode: 'INVALID_SETUP_KEY',
-          messageMg: 'Diso na tsy ampy ny kaody fananganana mpitantana avy amin’ny lohamilina.',
+          messageMg:
+            'Diso na tsy ampy ny kaody fananganana mpitantana avy amin’ny lohamilina.',
         });
       }
 
@@ -546,12 +569,20 @@ export async function handleApiRequest(
       }
 
       try {
-        await store.createUserInternal({
+        const created = await store.createUserInternal({
           email,
           fullName,
           password,
           role: 'customer',
           status: 'pending',
+        });
+        await store.recordAuditLog({
+          actorId: created.id,
+          actorEmail: created.email,
+          action: 'customer_created',
+          targetUserId: created.id,
+          targetEmail: created.email,
+          summaryMg: `Nangataka kaonty vaovao i ${created.fullName} (miandry fankatoavana).`,
         });
         return respond(201, {
           ok: true,
@@ -626,14 +657,24 @@ export async function handleApiRequest(
         });
       }
 
-      if (user.failedLoginAttempts > 0 || user.lockedUntil) {
-        await store.updateUser(user.id, {
-          failedLoginAttempts: 0,
-          lockedUntil: undefined,
+      if (
+        user.mustChangePassword &&
+        user.tempPasswordExpiresAt &&
+        nowMs > user.tempPasswordExpiresAt
+      ) {
+        setCookies.push(buildClearSessionCookie(req.headers));
+        return respond(401, {
+          ok: false,
+          errorCode: 'TEMP_PASSWORD_EXPIRED',
+          messageMg:
+            'Efa tapitra ny fe-potoana (24 ora) ho an’ny teny miafina vonjimaika. Mifandraisa amin’ny mpitantana hahazoana vaovao.',
         });
       }
 
       if (user.status !== 'active') {
+        if (user.failedLoginAttempts > 0 || user.lockedUntil) {
+          await store.updateUser(user.id, { failedLoginAttempts: 0, lockedUntil: undefined });
+        }
         setCookies.push(buildClearSessionCookie(req.headers));
         const statusMeta: Record<string, { code: string; msg: string }> = {
           pending: {
@@ -657,15 +698,22 @@ export async function handleApiRequest(
         });
       }
 
+      const updatedUser =
+        (await store.updateUser(user.id, {
+          failedLoginAttempts: 0,
+          lockedUntil: undefined,
+          lastLoginAt: new Date(nowMs).toISOString(),
+        })) || user;
+
       const token = signSessionToken(
-        { sub: user.id, tv: user.tokenVersion, role: user.role },
+        { sub: updatedUser.id, tv: updatedUser.tokenVersion, role: updatedUser.role },
         store.getSigningSecret()
       );
       setCookies.push(buildSetSessionCookie(req.headers, token));
 
       return respond(200, {
         ok: true,
-        user: sanitizePublicUser(user),
+        user: sanitizePublicUser(updatedUser),
       });
     }
 
@@ -704,17 +752,43 @@ export async function handleApiRequest(
         });
       }
 
+      const emailConfigured = isRecoveryEmailConfigured();
+      let emailed = false;
       const user = store.findUserByEmail(email);
+
       if (user) {
         const { rawToken } = await store.createPasswordResetToken(user.id, 'user');
-        const resetUrl = `${resolveAppOrigin(req.headers)}/?resetToken=${encodeURIComponent(rawToken)}`;
-        await sendRecoveryEmailIfConfigured(user.email, user.fullName, resetUrl);
+        if (emailConfigured) {
+          const resetUrl = `${resolveAppOrigin(req.headers)}/?resetToken=${encodeURIComponent(rawToken)}`;
+          emailed = await sendRecoveryEmailIfConfigured(user.email, user.fullName, resetUrl);
+        }
+        await store.recordAuditLog({
+          actorId: user.id,
+          actorEmail: user.email,
+          action: 'password_forgot_request',
+          targetUserId: user.id,
+          targetEmail: user.email,
+          summaryMg: emailed
+            ? `Nangataka fanavaozana teny miafina i ${user.fullName} (nalefa tamin’ny mailaka).`
+            : `Nangataka fanavaozana teny miafina i ${user.fullName} (miandry fanampiana avy amin’ny mpitantana).`,
+        });
+      }
+
+      if (!emailConfigured) {
+        return respond(200, {
+          ok: true,
+          emailSent: false,
+          messageMg:
+            'Voaray ny fangatahana. Tsy mbola mandeha ny fandefasana mailaka mandeha ho azy eo amin’ny lohamilina, koa mifandraisa amin’ny mpitantana TantanaVola mba hahazoana teny miafina vonjimaika na rohy fanavaozana.',
+        });
       }
 
       return respond(200, {
         ok: true,
-        messageMg:
-          'Raha voasoratra ao amin’ny rafitra ny mailakao dia voaray ny fangatahana fanavaozana teny miafina. Raha tsy maharay hafatra ianao dia mangataha rohy fanavaozana amin’ny mpitantana.',
+        emailSent: emailed,
+        messageMg: emailed
+          ? 'Raha voasoratra ao amin’ny rafitra ny mailakao dia nalefa tamin’ny mailaka ny rohy fanavaozana teny miafina (manan-kery 15 minitra).'
+          : 'Voaray ny fangatahana, saingy tsy nahomby ny fandefasana mailaka. Mifandraisa amin’ny mpitantana TantanaVola hahazoana teny miafina vonjimaika.',
       });
     }
 
@@ -727,7 +801,8 @@ export async function handleApiRequest(
         return respond(400, {
           ok: false,
           errorCode: 'INVALID_RESET_PAYLOAD',
-          messageMg: 'Ilaina ny kaody fanavaozana sy teny miafina vaovao (8 tarehin-tsoratra farafahakeliny).',
+          messageMg:
+            'Ilaina ny kaody fanavaozana sy teny miafina vaovao (8 tarehin-tsoratra farafahakeliny).',
         });
       }
 
@@ -741,10 +816,19 @@ export async function handleApiRequest(
       }
 
       invalidateUserGasSession(updated.id);
+      await store.recordAuditLog({
+        actorId: updated.id,
+        actorEmail: updated.email,
+        action: 'password_changed',
+        targetUserId: updated.id,
+        targetEmail: updated.email,
+        summaryMg: `Nanavao teny miafina tamin’ny alalan’ny kaody fanavaozana i ${updated.fullName}.`,
+      });
       setCookies.push(buildClearSessionCookie(req.headers));
       return respond(200, {
         ok: true,
-        messageMg: 'Voaova soa aman-tsara ny teny miafinao. Afaka miditra amin’ny teny miafina vaovao ianao izao.',
+        messageMg:
+          'Voaova soa aman-tsara ny teny miafinao. Afaka miditra amin’ny teny miafina vaovao ianao izao.',
       });
     }
 
@@ -772,11 +856,32 @@ export async function handleApiRequest(
           messageMg: 'Tokony ho tarehin-tsoratra 8 fara-fahakeliny ny teny miafina vaovao.',
         });
       }
+      if (user.mustChangePassword && newPassword === currentPassword) {
+        return respond(400, {
+          ok: false,
+          errorCode: 'SAME_AS_TEMPORARY',
+          messageMg:
+            'Tsy maintsy misafidy teny miafina vaovao hafa noho ny teny miafina vonjimaika ianao.',
+        });
+      }
 
-      const updated = await store.updateUser(user.id, { newPassword });
+      const updated = await store.updateUser(user.id, {
+        newPassword,
+        mustChangePassword: false,
+        tempPasswordExpiresAt: undefined,
+      });
       if (!updated) {
         return respond(404, { ok: false, messageMg: 'Tsy hita ny kaonty.' });
       }
+
+      await store.recordAuditLog({
+        actorId: updated.id,
+        actorEmail: updated.email,
+        action: 'password_changed',
+        targetUserId: updated.id,
+        targetEmail: updated.email,
+        summaryMg: `Nanova ny teny miafin’ny kaontiny i ${updated.fullName}.`,
+      });
 
       const freshToken = signSessionToken(
         { sub: updated.id, tv: updated.tokenVersion, role: updated.role },
@@ -785,51 +890,111 @@ export async function handleApiRequest(
       setCookies.push(buildSetSessionCookie(req.headers, freshToken));
       return respond(200, {
         ok: true,
+        user: sanitizePublicUser(updated),
         messageMg: 'Voaova soa aman-tsara ny teny miafinao.',
       });
     }
 
     // =====================================================================
-    // PROTECTED CUSTOMER GOOGLE SHEETS PROXY ROUTES
+    // PROTECTED CENTRALIZED CUSTOMER LEDGER ROUTES
     // =====================================================================
 
-    if (method === 'POST' && apiPath === '/api/sync/ping') {
+    if (
+      method === 'POST' &&
+      (apiPath === '/api/sync/ping' ||
+        apiPath === '/api/sync/pull' ||
+        apiPath === '/api/sync/batch')
+    ) {
       const auth = authenticateActiveUser();
       if (!auth.ok) return respond(auth.statusCode, auth.payload);
-      const result = await proxyPingUserGas(auth.user);
-      return respond(result.ok ? 200 : 502, result);
-    }
-
-    if (method === 'POST' && apiPath === '/api/sync/pull') {
-      const auth = authenticateActiveUser();
-      if (!auth.ok) return respond(auth.statusCode, auth.payload);
-      const result = await proxyPullUserLedger(auth.user);
-      if (result.ok) {
-        await store.updateUser(auth.user.id, { lastSyncedAt: new Date().toISOString() });
+      if (auth.user.mustChangePassword) {
+        return respond(403, {
+          ok: false,
+          errorCode: 'PASSWORD_CHANGE_REQUIRED',
+          messageMg:
+            'Mila manova ny teny miafina vonjimaika aloha ianao vao afaka miditra amin’ny angonao.',
+        });
       }
-      return respond(result.ok ? 200 : 502, result);
-    }
 
-    if (method === 'POST' && apiPath === '/api/sync/batch') {
-      const auth = authenticateActiveUser();
-      if (!auth.ok) return respond(auth.statusCode, auth.payload);
-      const bodyRes = parseJsonPayload(req);
-      if (!bodyRes.ok) return respond(bodyRes.statusCode, bodyRes);
-      const operations = Array.isArray(bodyRes.data.operations) ? bodyRes.data.operations : [];
-      const snapshotLedger =
-        bodyRes.data.snapshotLedger && typeof bodyRes.data.snapshotLedger === 'object'
-          ? bodyRes.data.snapshotLedger
-          : {};
-
-      const result = await proxySyncBatchUserLedger(auth.user, operations, snapshotLedger);
-      if (result.ok) {
-        await store.updateUser(auth.user.id, { lastSyncedAt: new Date().toISOString() });
+      if (apiPath === '/api/sync/ping') {
+        await activeLedgerRepo.checkHealth();
+        return respond(200, {
+          ok: true,
+          data: {
+            customerId: auth.user.id,
+            backendVersion: '2.0.0-central',
+          },
+          messageMg: 'Mifandray tsara amin’ny tahiry foibe TantanaVola.',
+        });
       }
-      return respond(result.ok ? 200 : 502, result);
+
+      if (apiPath === '/api/sync/pull') {
+        let stored = await activeLedgerRepo.getCustomerLedger(auth.user.id);
+
+        // Non-destructive one-time legacy migration from old Google Apps Script binding if present
+        if (!stored && auth.user.webAppUrl && isStrictGasWebAppUrl(auth.user.webAppUrl)) {
+          try {
+            const legacyRes = await proxyPullUserLedger(auth.user);
+            const legacyLedger =
+              legacyRes.ok &&
+              legacyRes.data &&
+              typeof legacyRes.data === 'object' &&
+              'ledger' in (legacyRes.data as Record<string, unknown>)
+                ? ((legacyRes.data as { ledger?: Partial<LedgerData> | null }).ledger ?? null)
+                : null;
+            if (legacyLedger) {
+              await activeLedgerRepo.syncCustomerOperations({
+                userId: auth.user.id,
+                fullName: auth.user.fullName,
+                operations: [],
+                snapshotLedger: legacyLedger,
+              });
+              stored = await activeLedgerRepo.getCustomerLedger(auth.user.id);
+            }
+          } catch {
+            // Do not fail centralized pull if legacy GAS endpoint is unreachable
+          }
+        }
+
+        await store.updateUser(auth.user.id, { lastSyncedAt: new Date().toISOString() });
+        return respond(200, {
+          ok: true,
+          data: {
+            ledger: stored?.ledger ?? null,
+            updatedAt: stored?.updatedAt ?? null,
+            serverVersion: '2.0.0-central',
+          },
+        });
+      }
+
+      if (apiPath === '/api/sync/batch') {
+        const bodyRes = parseJsonPayload(req);
+        if (!bodyRes.ok) return respond(bodyRes.statusCode, bodyRes);
+        const operations = Array.isArray(bodyRes.data.operations)
+          ? (bodyRes.data.operations as SyncOperation[])
+          : [];
+        const snapshotLedger =
+          bodyRes.data.snapshotLedger && typeof bodyRes.data.snapshotLedger === 'object'
+            ? (bodyRes.data.snapshotLedger as Partial<LedgerData>)
+            : undefined;
+
+        const synced = await activeLedgerRepo.syncCustomerOperations({
+          userId: auth.user.id,
+          fullName: auth.user.fullName,
+          operations,
+          snapshotLedger,
+        });
+        await store.updateUser(auth.user.id, { lastSyncedAt: new Date().toISOString() });
+        return respond(200, {
+          ok: true,
+          data: synced,
+          messageMg: 'Voatahiry sy nifandrindra tsara ao amin’ny tahiry foibe TantanaVola.',
+        });
+      }
     }
 
     // =====================================================================
-    // ADMINISTRATOR CUSTOMER MANAGEMENT ROUTES
+    // ADMINISTRATOR CUSTOMER MANAGEMENT, RECOVERY, AUDIT & BACKUP ROUTES
     // =====================================================================
 
     if (method === 'GET' && apiPath === '/api/admin/customers') {
@@ -849,24 +1014,21 @@ export async function handleApiRequest(
 
       const email = String(body.email || '');
       const fullName = String(body.fullName || '');
-      const password = String(body.password || '');
+      const generateTemporary = Boolean(body.generateTemporaryPassword);
+      const requireChange = Boolean(body.requirePasswordChange);
+      const suppliedPassword = String(body.password || '');
+      const password = generateTemporary ? generateSecureTemporaryPassword() : suppliedPassword;
       const statusRaw = String(body.status || 'active');
       const status: AccountLicenseStatus =
         statusRaw === 'pending' || statusRaw === 'suspended' || statusRaw === 'revoked'
           ? statusRaw
           : 'active';
-      const webAppUrl = String(body.webAppUrl || '');
-      const spreadsheetId = String(body.spreadsheetId || '');
-      const gasCustomerId = body.gasCustomerId ? String(body.gasCustomerId) : undefined;
       const notes = body.notes ? String(body.notes) : undefined;
 
-      if (webAppUrl.trim() && !isStrictGasWebAppUrl(webAppUrl)) {
-        return respond(400, {
-          ok: false,
-          errorCode: 'INVALID_GAS_URL',
-          messageMg: 'Tsy ara-dalàna ny adiresy HTTPS Google Apps Script (https://script.google.com/...).',
-        });
-      }
+      const mustChangePassword = generateTemporary || requireChange;
+      const tempPasswordExpiresAt = mustChangePassword
+        ? Date.now() + TEMP_PASSWORD_TTL_MS
+        : undefined;
 
       try {
         const created = await store.createUserInternal({
@@ -875,15 +1037,34 @@ export async function handleApiRequest(
           password,
           role: 'customer',
           status,
-          webAppUrl,
-          spreadsheetId,
-          gasCustomerId,
+          mustChangePassword,
+          tempPasswordExpiresAt,
           notes,
         });
+
+        await store.recordAuditLog({
+          actorId: auth.user.id,
+          actorEmail: auth.user.email,
+          action: 'customer_created',
+          targetUserId: created.id,
+          targetEmail: created.email,
+          summaryMg: generateTemporary
+            ? `Namorona kaonty ho an’i ${created.fullName} niaraka tamin’ny teny miafina vonjimaika.`
+            : `Namorona kaonty vaovao ho an’i ${created.fullName}.`,
+        });
+
         return respond(201, {
           ok: true,
           customer: sanitizeAdminCustomer(created, store.getPendingResetUserIds()),
-          messageMg: 'Voaforona soa aman-tsara ny kaontin’ny mpanjifa.',
+          ...(generateTemporary && tempPasswordExpiresAt
+            ? {
+                temporaryPassword: password,
+                tempPasswordExpiresAt: new Date(tempPasswordExpiresAt).toISOString(),
+              }
+            : {}),
+          messageMg: generateTemporary
+            ? 'Voaforona ny kaonty ary vonona ny teny miafina vonjimaika (manan-kery 24 ora).'
+            : 'Voaforona soa aman-tsara ny kaontin’ny mpanjifa.',
         });
       } catch (err) {
         const code = err instanceof Error ? err.message : 'CREATE_FAILED';
@@ -891,8 +1072,6 @@ export async function handleApiRequest(
           INVALID_EMAIL: 'Tsy ara-dalàna ny adiresy mailaka.',
           WEAK_PASSWORD: 'Tokony ho tarehin-tsoratra 8 fara-fahakeliny ny teny miafina.',
           EMAIL_EXISTS: 'Efa misy mpanjifa mampiasa io mailaka io.',
-          INVALID_GAS_URL: 'Tsy ara-dalàna ny adiresy Google Apps Script.',
-          INVALID_CUSTOMER_SLUG: 'Litera, isa, « - » na « _ » ihany ho an’ny famantarana Sheets.',
         };
         return respond(code === 'EMAIL_EXISTS' ? 409 : 400, {
           ok: false,
@@ -902,8 +1081,111 @@ export async function handleApiRequest(
       }
     }
 
+    if (method === 'GET' && apiPath === '/api/admin/audit-logs') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      return respond(200, {
+        ok: true,
+        logs: store.listAuditLogs(100),
+      });
+    }
+
+    if (method === 'GET' && apiPath === '/api/admin/backup') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      const users = store.exportSanitizedBackupUsers();
+      const customerIds = users.filter((u) => u.role === 'customer').map((u) => u.id);
+      const ledgers = await activeLedgerRepo.exportAllCustomerLedgers(customerIds);
+      await store.recordAuditLog({
+        actorId: auth.user.id,
+        actorEmail: auth.user.email,
+        action: 'backup_exported',
+        summaryMg: `Namoaka tahiry fiarovana foibe ho an’ny mpanjifa ${Object.keys(ledgers).length}.`,
+      });
+      return respond(200, {
+        ok: true,
+        backup: {
+          version: 1,
+          exportedAt: new Date().toISOString(),
+          users,
+          ledgers,
+          auditLogs: store.listAuditLogs(500),
+        },
+      });
+    }
+
+    if (method === 'POST' && apiPath === '/api/admin/restore') {
+      const auth = requireAdmin();
+      if (!auth.ok) return respond(auth.statusCode, auth.payload);
+      const bodyRes = parseJsonPayload(req);
+      if (!bodyRes.ok) return respond(bodyRes.statusCode, bodyRes);
+
+      const rawBackup = (bodyRes.data.backup ?? bodyRes.data) as Record<string, unknown>;
+      if (
+        !rawBackup ||
+        rawBackup.version !== 1 ||
+        !rawBackup.ledgers ||
+        typeof rawBackup.ledgers !== 'object' ||
+        Array.isArray(rawBackup.ledgers)
+      ) {
+        return respond(400, {
+          ok: false,
+          errorCode: 'INVALID_BACKUP_PAYLOAD',
+          messageMg: 'Tsy ara-dalàna ity rakitra tahiry foibe ity.',
+        });
+      }
+
+      const rawLedgers = rawBackup.ledgers as Record<string, StoredCustomerLedger>;
+      const entriesToRestore: Array<{ userId: string; record: StoredCustomerLedger }> = [];
+      const skippedLedgerUserIds: string[] = [];
+
+      for (const [userId, rec] of Object.entries(rawLedgers)) {
+        if (!isSafeUserId(userId) || !rec || typeof rec !== 'object' || !rec.ledger) {
+          skippedLedgerUserIds.push(userId);
+          continue;
+        }
+        const existingUser = store.findUserById(userId);
+        if (!existingUser) {
+          skippedLedgerUserIds.push(userId);
+          continue;
+        }
+        entriesToRestore.push({ userId, record: rec });
+      }
+
+      await activeLedgerRepo.restoreCustomerLedgers(entriesToRestore);
+
+      let updatedUsersCount = 0;
+      if (Array.isArray(rawBackup.users)) {
+        const metaRes = await store.restoreCustomerMetadata(
+          rawBackup.users as Array<{
+            id?: string;
+            email?: string;
+            fullName?: string;
+            status?: AccountLicenseStatus;
+            notes?: string;
+          }>
+        );
+        updatedUsersCount = metaRes.updatedCount;
+      }
+
+      await store.recordAuditLog({
+        actorId: auth.user.id,
+        actorEmail: auth.user.email,
+        action: 'backup_restored',
+        summaryMg: `Namerina tahiry foibe (${entriesToRestore.length} tahirim-bola, ${updatedUsersCount} mombamomba mpanjifa).`,
+      });
+
+      return respond(200, {
+        ok: true,
+        restoredLedgersCount: entriesToRestore.length,
+        updatedUsersCount,
+        skippedUserIds: skippedLedgerUserIds,
+        messageMg: `Voaverina soa aman-tsara ny tahiry foibe ho an’ny mpanjifa ${entriesToRestore.length}.`,
+      });
+    }
+
     const adminCustomerMatch = apiPath.match(
-      /^\/api\/admin\/customers\/([^/]+)(?:\/(reset-token|test-gas|init-gas))?$/
+      /^\/api\/admin\/customers\/([^/]+)(?:\/(reset-token|temporary-password))?$/
     );
     if (adminCustomerMatch) {
       const auth = requireAdmin();
@@ -914,7 +1196,11 @@ export async function handleApiRequest(
       if (!action && method === 'PATCH') {
         const existing = store.findUserById(targetId);
         if (!existing) {
-          return respond(404, { ok: false, errorCode: 'NOT_FOUND', messageMg: 'Tsy hita ny mpanjifa.' });
+          return respond(404, {
+            ok: false,
+            errorCode: 'NOT_FOUND',
+            messageMg: 'Tsy hita ny mpanjifa.',
+          });
         }
         const bodyRes = parseJsonPayload(req);
         if (!bodyRes.ok) return respond(bodyRes.statusCode, bodyRes);
@@ -928,7 +1214,11 @@ export async function handleApiRequest(
           nextStatus !== 'suspended' &&
           nextStatus !== 'revoked'
         ) {
-          return respond(400, { ok: false, errorCode: 'INVALID_STATUS', messageMg: 'Sata tsy ara-dalàna.' });
+          return respond(400, {
+            ok: false,
+            errorCode: 'INVALID_STATUS',
+            messageMg: 'Sata tsy ara-dalàna.',
+          });
         }
 
         if (existing.id === auth.user.id && nextStatus && nextStatus !== 'active') {
@@ -939,21 +1229,54 @@ export async function handleApiRequest(
           });
         }
 
+        const prevStatus = existing.status;
+        const newPasswordStr = body.newPassword ? String(body.newPassword) : undefined;
+
         try {
           const updated = await store.updateUser(targetId, {
             fullName: body.fullName !== undefined ? String(body.fullName) : undefined,
             status: nextStatus,
-            webAppUrl: body.webAppUrl !== undefined ? String(body.webAppUrl) : undefined,
-            spreadsheetId:
-              body.spreadsheetId !== undefined ? String(body.spreadsheetId) : undefined,
-            gasCustomerId:
-              body.gasCustomerId !== undefined ? String(body.gasCustomerId) : undefined,
             notes: body.notes !== undefined ? String(body.notes) : undefined,
-            newPassword: body.newPassword ? String(body.newPassword) : undefined,
+            newPassword: newPasswordStr,
+            ...(newPasswordStr
+              ? {
+                  mustChangePassword: true,
+                  tempPasswordExpiresAt: Date.now() + TEMP_PASSWORD_TTL_MS,
+                }
+              : {}),
           });
           if (!updated) {
             return respond(404, { ok: false, messageMg: 'Tsy hita ny mpanjifa.' });
           }
+
+          let auditAction: Parameters<ServerAuthStore['recordAuditLog']>[0]['action'] =
+            'customer_updated';
+          let summaryMg = `Nanavao ny mombamomba an’i ${updated.fullName}.`;
+          if (nextStatus && nextStatus !== prevStatus) {
+            if (nextStatus === 'active') {
+              auditAction = prevStatus === 'pending' ? 'customer_approved' : 'customer_reactivated';
+              summaryMg =
+                prevStatus === 'pending'
+                  ? `Nankatoavina ny kaontin’i ${updated.fullName}.`
+                  : `Naverina nalefa ny kaontin’i ${updated.fullName}.`;
+            } else if (nextStatus === 'suspended') {
+              auditAction = 'customer_suspended';
+              summaryMg = `Naato vetivety ny kaontin’i ${updated.fullName}.`;
+            } else if (nextStatus === 'revoked') {
+              auditAction = 'customer_blocked';
+              summaryMg = `Nosakanana ny kaontin’i ${updated.fullName}.`;
+            }
+          }
+
+          await store.recordAuditLog({
+            actorId: auth.user.id,
+            actorEmail: auth.user.email,
+            action: auditAction,
+            targetUserId: updated.id,
+            targetEmail: updated.email,
+            summaryMg,
+          });
+
           invalidateUserGasSession(targetId);
           return respond(200, {
             ok: true,
@@ -966,9 +1289,7 @@ export async function handleApiRequest(
             ok: false,
             errorCode: code,
             messageMg:
-              code === 'INVALID_GAS_URL'
-                ? 'Tsy ara-dalàna ny adiresy HTTPS Google Apps Script.'
-                : code === 'WEAK_PASSWORD'
+              code === 'WEAK_PASSWORD'
                 ? 'Tokony ho tarehin-tsoratra 8 fara-fahakeliny ny teny miafina vaovao.'
                 : 'Tsy tontosa ny fanavaozana.',
           });
@@ -978,7 +1299,11 @@ export async function handleApiRequest(
       if (!action && method === 'DELETE') {
         const existing = store.findUserById(targetId);
         if (!existing) {
-          return respond(404, { ok: false, errorCode: 'NOT_FOUND', messageMg: 'Tsy hita ny mpanjifa.' });
+          return respond(404, {
+            ok: false,
+            errorCode: 'NOT_FOUND',
+            messageMg: 'Tsy hita ny mpanjifa.',
+          });
         }
         if (existing.role === 'admin' || existing.id === auth.user.id) {
           return respond(400, {
@@ -988,10 +1313,46 @@ export async function handleApiRequest(
           });
         }
         const deleted = await store.deleteCustomerUser(targetId);
+        await activeLedgerRepo.deleteCustomerLedger(targetId);
         invalidateUserGasSession(targetId);
+        if (deleted) {
+          await store.recordAuditLog({
+            actorId: auth.user.id,
+            actorEmail: auth.user.email,
+            action: 'customer_deleted',
+            targetUserId: existing.id,
+            targetEmail: existing.email,
+            summaryMg: `Namafa ny kaonty sy ny tahirim-bolan’i ${existing.fullName}.`,
+          });
+        }
         return respond(200, {
           ok: deleted,
           messageMg: deleted ? 'Voafafa ny kaontin’ny mpanjifa.' : 'Tsy hita ny mpanjifa.',
+        });
+      }
+
+      if (action === 'temporary-password' && method === 'POST') {
+        const target = store.findUserById(targetId);
+        if (!target) {
+          return respond(404, { ok: false, messageMg: 'Tsy hita ny mpanjifa.' });
+        }
+        const issued = await store.issueTemporaryPassword(target.id);
+        await store.recordAuditLog({
+          actorId: auth.user.id,
+          actorEmail: auth.user.email,
+          action: 'password_reset_temp',
+          targetUserId: target.id,
+          targetEmail: target.email,
+          summaryMg: `Namoaka teny miafina vonjimaika (24 ora) ho an’i ${target.fullName}.`,
+        });
+        invalidateUserGasSession(target.id);
+        return respond(200, {
+          ok: true,
+          temporaryPassword: issued.temporaryPassword,
+          expiresAt: new Date(issued.expiresAt).toISOString(),
+          customer: sanitizeAdminCustomer(issued.user, store.getPendingResetUserIds()),
+          messageMg:
+            'Voaforona ny teny miafina vonjimaika (manan-kery 24 ora). Alefaso amin’ny mpanjifa izany ary tsy hiseho intsony rehefa akatona.',
         });
       }
 
@@ -1003,6 +1364,14 @@ export async function handleApiRequest(
         const { rawToken, expiresAt } = await store.createPasswordResetToken(target.id, 'admin');
         const resetUrl = `${resolveAppOrigin(req.headers)}/?resetToken=${encodeURIComponent(rawToken)}`;
         const emailed = await sendRecoveryEmailIfConfigured(target.email, target.fullName, resetUrl);
+        await store.recordAuditLog({
+          actorId: auth.user.id,
+          actorEmail: auth.user.email,
+          action: 'password_reset_token',
+          targetUserId: target.id,
+          targetEmail: target.email,
+          summaryMg: `Namoaka rohy fanavaozana teny miafina (15 minitra) ho an’i ${target.fullName}.`,
+        });
         return respond(200, {
           ok: true,
           resetToken: rawToken,
@@ -1013,24 +1382,6 @@ export async function handleApiRequest(
             ? 'Voaforona ary nalefa tamin’ny mailaka ny rohy fanavaozana teny miafina.'
             : 'Voaforona ny rohy fanavaozana teny miafina (manan-kery mandritra ny 15 minitra).',
         });
-      }
-
-      if (action === 'test-gas' && method === 'POST') {
-        const target = store.findUserById(targetId);
-        if (!target) {
-          return respond(404, { ok: false, messageMg: 'Tsy hita ny mpanjifa.' });
-        }
-        const result = await proxyPingUserGas(target);
-        return respond(result.ok ? 200 : 502, result);
-      }
-
-      if (action === 'init-gas' && method === 'POST') {
-        const target = store.findUserById(targetId);
-        if (!target) {
-          return respond(404, { ok: false, messageMg: 'Tsy hita ny mpanjifa.' });
-        }
-        const result = await proxyInitUserGas(target);
-        return respond(result.ok ? 200 : 502, result);
       }
     }
 

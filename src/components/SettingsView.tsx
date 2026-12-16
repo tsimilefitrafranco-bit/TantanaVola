@@ -29,9 +29,10 @@ interface SettingsViewProps {
   onUpdateProfile: (profile: UserProfile) => void;
   onUpdateNotificationSettings: (settings: NotificationSettings) => void;
   onSetPin: (pin: string | null) => Promise<void>;
-  onTestGasPing: () => Promise<{ ok: boolean; msg: string }>;
+  onTestSyncPing: () => Promise<{ ok: boolean; msg: string }>;
   onSyncNow: () => Promise<{ ok: boolean; msg: string }>;
-  onPullFromGas: () => Promise<{ ok: boolean; msg: string }>;
+  onPullFromServer: () => Promise<{ ok: boolean; msg: string }>;
+  onUserUpdated: (user: AuthenticatedUser) => Promise<void>;
   onResetEmptyData: () => void;
   onImportBackupJson: (jsonText: string) => { ok: boolean; msg: string };
   onLogout: () => Promise<void>;
@@ -45,9 +46,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdateProfile,
   onUpdateNotificationSettings,
   onSetPin,
-  onTestGasPing,
+  onTestSyncPing,
   onSyncNow,
-  onPullFromGas,
+  onPullFromServer,
+  onUserUpdated,
   onResetEmptyData,
   onImportBackupJson,
   onLogout,
@@ -60,7 +62,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   // Status feedback
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [gasBusy, setGasBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
 
   // Account Password Change
   const [currentPassword, setCurrentPassword] = useState('');
@@ -125,6 +127,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         text: res.messageMg || 'Tsy nahomby ny fanovana teny miafina.',
       });
       return;
+    }
+    if (res.data?.user) {
+      await onUserUpdated(res.data.user);
     }
     setCurrentPassword('');
     setNewAcctPassword('');
@@ -212,10 +217,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="space-y-5 sm:space-y-7">
       <div className="min-w-0">
         <h2 className="tv-page-title">
-          Fandrindrana, Fiarovana ary Google Sheets
+          Fandrindrana, Fiarovana ary Tahiry
         </h2>
         <p className="mt-1 tv-page-desc">
-          Mombamomba ny kaonty nahazo alalana, fiarovana amin’ny teny miafina, fampifandraisana Google Sheets voaaro ao amin’ny lohamilina, ary fitahirizana.
+          Mombamomba ny kaonty nahazo alalana, fanovana teny miafina, fampifanarahana eo amin’ny tahiry foibe TantanaVola, ary fitahirizana fiarovana.
         </p>
       </div>
 
@@ -378,19 +383,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {/* Server-Bound Customer Google Sheets Sync Status */}
+      {/* Centralized TantanaVola Cloud Sync Status */}
       <div className="tv-card space-y-4">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-2.5 min-w-0">
             <Cloud className="h-5 w-5 text-teal-700 shrink-0 mt-0.5" />
             <div className="min-w-0">
               <h3 className="tv-card-title">
-                Fampifandraisana Google Sheets manokana (voaaro ao amin’ny lohamilina)
+                Fitahirizana an-tambajotra TantanaVola
               </h3>
               <p className="mt-0.5 text-xs text-slate-600 leading-relaxed">
-                {authUser.hasRemoteSync
-                  ? 'Mifandray amin’ny Google Sheets manokana ao amin’ny kaontinao ny lohamilina.'
-                  : 'Mampiasa tahiry eto an-toerana ny kaontinao amin’izao fotoana izao (tsy mbola namboarin’ny mpitantana ny Google Sheets manokana).'}
+                Voatahiry sy mitokana ho an’ny kaontinao irery eo amin’ny lohamilina TantanaVola ny angonao rehetra, ary voatahiry eto an-toerana rehefa tsy misy aterineto.
               </p>
             </div>
           </div>
@@ -409,16 +412,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        {authUser.hasRemoteSync && (
+        {authUser.hasCentralSync && (
           <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2">
             <button
               type="button"
-              disabled={gasBusy}
+              disabled={syncBusy}
               onClick={async () => {
-                setGasBusy(true);
-                const res = await onTestGasPing();
+                setSyncBusy(true);
+                const res = await onTestSyncPing();
                 setStatusMsg(res.msg);
-                setGasBusy(false);
+                setSyncBusy(false);
               }}
               className="tv-btn-secondary w-full sm:w-auto"
             >
@@ -426,12 +429,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={gasBusy}
+              disabled={syncBusy}
               onClick={async () => {
-                setGasBusy(true);
+                setSyncBusy(true);
                 const res = await onSyncNow();
                 setStatusMsg(res.msg);
-                setGasBusy(false);
+                setSyncBusy(false);
               }}
               className="tv-btn-primary w-full sm:w-auto"
             >
@@ -440,16 +443,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
             <button
               type="button"
-              disabled={gasBusy}
+              disabled={syncBusy}
               onClick={async () => {
-                setGasBusy(true);
-                const res = await onPullFromGas();
+                setSyncBusy(true);
+                const res = await onPullFromServer();
                 setStatusMsg(res.msg);
-                setGasBusy(false);
+                setSyncBusy(false);
               }}
               className="tv-btn-secondary w-full sm:w-auto"
             >
-              Hisintona avy any amin’ny Google Sheets
+              Hisintona avy any amin’ny lohamilina
             </button>
           </div>
         )}

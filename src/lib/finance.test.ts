@@ -17,7 +17,7 @@ import {
   generateSalt,
   hashPin,
   isCustomerIdValid,
-  isWebAppUrlValid,
+  isHttpsApiUrlValid,
   nextRateLimitState,
   sha256Hex,
   sha256PureJs,
@@ -291,25 +291,23 @@ test('security: salted PIN hashing, verification, rate limiting, URL validation,
 
   assert.equal(isCustomerIdValid('mpanjifa_A1'), true);
   assert.equal(isCustomerIdValid('a'), false);
-  assert.equal(isWebAppUrlValid('https://script.google.com/macros/s/AKfycb123/exec'), true);
-  assert.equal(isWebAppUrlValid('http://localhost:3000/exec'), false);
-  assert.equal(isWebAppUrlValid('javascript:alert(1)'), false);
+  assert.equal(isHttpsApiUrlValid('https://tantanavola.netlify.app/api/health'), true);
+  assert.equal(isHttpsApiUrlValid('http://localhost:3000/exec'), false);
+  assert.equal(isHttpsApiUrlValid('javascript:alert(1)'), false);
 
   // Customer links never include secret PINs and enforce customerId separation
   const encoded = encodeCustomerLinkPayload({
     v: 1,
     cid: 'mpanjifa_A',
     name: 'Mpanjifa A',
-    mode: 'gas',
-    url: 'https://script.google.com/macros/s/AKfycbTestA/exec',
+    mode: 'cloud',
   });
   const decoded = decodeCustomerLinkPayload(encoded);
   assert.deepEqual(decoded, {
     v: 1,
     cid: 'mpanjifa_A',
     name: 'Mpanjifa A',
-    mode: 'gas',
-    url: 'https://script.google.com/macros/s/AKfycbTestA/exec',
+    mode: 'cloud',
   });
 });
 

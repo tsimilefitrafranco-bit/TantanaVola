@@ -112,7 +112,7 @@ async function ensureGasSessionToken(user: ServerUserRecord): Promise<GasProxyRe
     return { ok: true, data: { token: cached.token } };
   }
 
-  let authRes = await postToGas(user.webAppUrl, {
+  let authRes = await postToGas(user.webAppUrl || '', {
     action: 'authenticate',
     customerId: user.gasCustomerId,
     pinHash: user.gasPinHash,
@@ -120,7 +120,7 @@ async function ensureGasSessionToken(user: ServerUserRecord): Promise<GasProxyRe
 
   // If the Google Sheet wasn't initialized with this customer's server secret yet, initialize safely
   if (!authRes.ok && authRes.errorCode === 'NOT_INITIALIZED') {
-    const initRes = await postToGas(user.webAppUrl, {
+    const initRes = await postToGas(user.webAppUrl || '', {
       action: 'initDatabase',
       customerId: user.gasCustomerId,
       customerName: user.fullName,
@@ -130,7 +130,7 @@ async function ensureGasSessionToken(user: ServerUserRecord): Promise<GasProxyRe
     if (!initRes.ok) {
       return initRes as GasProxyResult<{ token: string }>;
     }
-    authRes = await postToGas(user.webAppUrl, {
+    authRes = await postToGas(user.webAppUrl || '', {
       action: 'authenticate',
       customerId: user.gasCustomerId,
       pinHash: user.gasPinHash,
@@ -157,7 +157,7 @@ async function ensureGasSessionToken(user: ServerUserRecord): Promise<GasProxyRe
 }
 
 export async function proxyPingUserGas(user: ServerUserRecord): Promise<GasProxyResult> {
-  return postToGas(user.webAppUrl, {
+  return postToGas(user.webAppUrl || '', {
     action: 'ping',
     customerId: user.gasCustomerId,
   });
@@ -165,7 +165,7 @@ export async function proxyPingUserGas(user: ServerUserRecord): Promise<GasProxy
 
 export async function proxyInitUserGas(user: ServerUserRecord): Promise<GasProxyResult> {
   gasSessionCache.delete(user.id);
-  const res = await postToGas(user.webAppUrl, {
+  const res = await postToGas(user.webAppUrl || '', {
     action: 'initDatabase',
     customerId: user.gasCustomerId,
     customerName: user.fullName,
@@ -180,7 +180,7 @@ export async function proxyPullUserLedger(user: ServerUserRecord): Promise<GasPr
   if (!sessionRes.ok || !sessionRes.data?.token) {
     return sessionRes;
   }
-  let res = await postToGas(user.webAppUrl, {
+  let res = await postToGas(user.webAppUrl || '', {
     action: 'pullAll',
     customerId: user.gasCustomerId,
     sessionToken: sessionRes.data.token,
@@ -189,7 +189,7 @@ export async function proxyPullUserLedger(user: ServerUserRecord): Promise<GasPr
     gasSessionCache.delete(user.id);
     const retrySession = await ensureGasSessionToken(user);
     if (!retrySession.ok || !retrySession.data?.token) return retrySession;
-    res = await postToGas(user.webAppUrl, {
+    res = await postToGas(user.webAppUrl || '', {
       action: 'pullAll',
       customerId: user.gasCustomerId,
       sessionToken: retrySession.data.token,
@@ -207,7 +207,7 @@ export async function proxySyncBatchUserLedger(
   if (!sessionRes.ok || !sessionRes.data?.token) {
     return sessionRes;
   }
-  let res = await postToGas(user.webAppUrl, {
+  let res = await postToGas(user.webAppUrl || '', {
     action: 'syncBatch',
     customerId: user.gasCustomerId,
     sessionToken: sessionRes.data.token,
@@ -218,7 +218,7 @@ export async function proxySyncBatchUserLedger(
     gasSessionCache.delete(user.id);
     const retrySession = await ensureGasSessionToken(user);
     if (!retrySession.ok || !retrySession.data?.token) return retrySession;
-    res = await postToGas(user.webAppUrl, {
+    res = await postToGas(user.webAppUrl || '', {
       action: 'syncBatch',
       customerId: user.gasCustomerId,
       sessionToken: retrySession.data.token,

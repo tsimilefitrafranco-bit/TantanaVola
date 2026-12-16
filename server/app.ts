@@ -1,5 +1,6 @@
 import express, { type Request, type Response } from 'express';
 import { ApiRuntimeContext, handleApiRequest, normalizeApiPath } from './apiHandler.ts';
+import { CentralizedLedgerRepository } from './ledgerRepository.ts';
 import { type AuthBlobBackend, ServerAuthStore } from './store.ts';
 
 export interface CreateAppOptions {
@@ -12,6 +13,7 @@ export interface CreateAppOptions {
 export function createServerApp(options?: CreateAppOptions): {
   app: express.Express;
   store: ServerAuthStore;
+  ledgerRepo: CentralizedLedgerRepository;
 } {
   const store = new ServerAuthStore({
     dataDir: options?.dataDir,
@@ -19,11 +21,14 @@ export function createServerApp(options?: CreateAppOptions): {
     serverless: options?.serverless,
     getBlobBackend: options?.getBlobBackend,
   });
+  const ledgerRepo = new CentralizedLedgerRepository({
+    dataDir: store.getDataDir(),
+  });
   const runtimeCtx = new ApiRuntimeContext();
   const app = express();
 
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '8mb' }));
 
   const dispatchToApiHandler = async (req: Request, res: Response) => {
     const headers: Record<string, string> = {};
@@ -44,7 +49,8 @@ export function createServerApp(options?: CreateAppOptions): {
         ip: req.ip,
       },
       store,
-      runtimeCtx
+      runtimeCtx,
+      ledgerRepo
     );
 
     for (const [k, v] of Object.entries(result.headers)) {
@@ -61,5 +67,5 @@ export function createServerApp(options?: CreateAppOptions): {
   app.all('/.netlify/functions/api', dispatchToApiHandler);
   app.all('/.netlify/functions/api/*', dispatchToApiHandler);
 
-  return { app, store };
+  return { app, store, ledgerRepo };
 }

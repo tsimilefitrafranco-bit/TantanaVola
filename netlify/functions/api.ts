@@ -2,19 +2,26 @@ import { getStore } from '@netlify/blobs';
 import type { Context } from '@netlify/functions';
 import { ApiRuntimeContext, handleApiRequest, normalizeApiPath } from '../../server/apiHandler.ts';
 import {
+  CentralizedLedgerRepository,
+  type LedgerBlobBackend,
+  type StoredCustomerLedger,
+} from '../../server/ledgerRepository.ts';
+import {
   type AuthBlobBackend,
   type PersistedStoreShape,
   ServerAuthStore,
   StorageUnavailableError,
 } from '../../server/store.ts';
 
-const BLOB_STORE_NAME = 'tantanavola-auth';
-const BLOB_STORE_KEY = 'auth-store-v1';
+const AUTH_BLOB_STORE_NAME = 'tantanavola-auth';
+const AUTH_BLOB_STORE_KEY = 'auth-store-v1';
+const LEDGER_BLOB_STORE_NAME = 'tantanavola-ledgers';
 
 export interface CreateNetlifyApiOptions {
   dataDir?: string;
   adminSetupKey?: string;
   blobBackendOverride?: AuthBlobBackend | null;
+  ledgerBlobBackendOverride?: LedgerBlobBackend | null;
 }
 
 export type NetlifyV2Handler = (req: Request, context: Context) => Promise<Response>;
@@ -48,10 +55,28 @@ function extractRequestPathname(rawUrl: string): string {
   }
 }
 
+function openStrongBlobStore(name: string) {
+  const hasRuntimeBlobsContext = Boolean(
+    (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext ||
+      process.env.NETLIFY_BLOBS_CONTEXT
+  );
+  const siteID = process.env.NETLIFY_SITE_ID?.trim();
+  const token =
+    process.env.NETLIFY_AUTH_TOKEN?.trim() || process.env.NETLIFY_BLOBS_TOKEN?.trim();
+
+  // Netlify Functions v2 injects the full Blobs environment context (including edgeURL
+  // and uncachedEdgeURL) automatically into the runtime so consistency: 'strong' works
+  // natively without connectLambda or manual URL configuration.
+  return !hasRuntimeBlobsContext && siteID && token
+    ? getStore({ name, consistency: 'strong', siteID, token })
+    : getStore({ name, consistency: 'strong' });
+}
+
 export function createNetlifyApiHandler(
   options: CreateNetlifyApiOptions = {}
 ): NetlifyV2Handler {
   let activeBlobBackend: AuthBlobBackend | null = options.blobBackendOverride ?? null;
+  let activeLedgerBackend: LedgerBlobBackend | null = options.ledgerBlobBackendOverride ?? null;
   let activeBlobInitError: Error | null = null;
 
   const store = new ServerAuthStore({
@@ -66,40 +91,64 @@ export function createNetlifyApiHandler(
       return activeBlobBackend;
     },
   });
+
+  const requireDurableLedgerBlob =
+    options.ledgerBlobBackendOverride === undefined && options.blobBackendOverride === undefined;
+
+  const ledgerRepo = new CentralizedLedgerRepository({
+    dataDir: store.getDataDir(),
+    requireDurableBlob: requireDurableLedgerBlob,
+    getBlobBackend: () => {
+      if (activeBlobInitError) {
+        throw activeBlobInitError;
+      }
+      return activeLedgerBackend;
+    },
+  });
+
   const runtimeCtx = new ApiRuntimeContext();
 
   return async (req: Request, context: Context): Promise<Response> => {
     if (options.blobBackendOverride === undefined) {
       activeBlobBackend = null;
+      activeLedgerBackend = options.ledgerBlobBackendOverride ?? null;
       activeBlobInitError = null;
       try {
-        const hasRuntimeBlobsContext = Boolean(
-          (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext ||
-            process.env.NETLIFY_BLOBS_CONTEXT
-        );
-        const siteID = process.env.NETLIFY_SITE_ID?.trim();
-        const token =
-          process.env.NETLIFY_AUTH_TOKEN?.trim() || process.env.NETLIFY_BLOBS_TOKEN?.trim();
-
-        // Netlify Functions v2 injects the full Blobs environment context (including edgeURL
-        // and uncachedEdgeURL) automatically into the runtime so consistency: 'strong' works
-        // natively without connectLambda or manual URL configuration.
-        const blobStore =
-          !hasRuntimeBlobsContext && siteID && token
-            ? getStore({ name: BLOB_STORE_NAME, consistency: 'strong', siteID, token })
-            : getStore({ name: BLOB_STORE_NAME, consistency: 'strong' });
-
+        const authBlobStore = openStrongBlobStore(AUTH_BLOB_STORE_NAME);
         activeBlobBackend = {
           async read(): Promise<PersistedStoreShape | null> {
-            const data = await blobStore.get(BLOB_STORE_KEY, { type: 'json' });
+            const data = await authBlobStore.get(AUTH_BLOB_STORE_KEY, { type: 'json' });
             return (data as PersistedStoreShape | null) ?? null;
           },
           async write(state: PersistedStoreShape): Promise<void> {
-            await blobStore.setJSON(BLOB_STORE_KEY, state);
+            await authBlobStore.setJSON(AUTH_BLOB_STORE_KEY, state);
           },
         };
+
+        if (options.ledgerBlobBackendOverride === undefined) {
+          const ledgerBlobStore = openStrongBlobStore(LEDGER_BLOB_STORE_NAME);
+          activeLedgerBackend = {
+            async readCustomerLedger(userId: string): Promise<StoredCustomerLedger | null> {
+              const data = await ledgerBlobStore.get(`customer/${userId}`, { type: 'json' });
+              return (data as StoredCustomerLedger | null) ?? null;
+            },
+            async writeCustomerLedger(
+              userId: string,
+              record: StoredCustomerLedger
+            ): Promise<void> {
+              await ledgerBlobStore.setJSON(`customer/${userId}`, record);
+            },
+            async deleteCustomerLedger(userId: string): Promise<void> {
+              await ledgerBlobStore.delete(`customer/${userId}`);
+            },
+            async pingStorage(): Promise<void> {
+              await ledgerBlobStore.get('__health_probe__', { type: 'json' });
+            },
+          };
+        }
       } catch (err) {
         activeBlobBackend = null;
+        activeLedgerBackend = null;
         activeBlobInitError =
           err instanceof Error
             ? err
@@ -126,7 +175,8 @@ export function createNetlifyApiHandler(
         ip,
       },
       store,
-      runtimeCtx
+      runtimeCtx,
+      ledgerRepo
     );
 
     const responseHeaders = new Headers(result.headers);

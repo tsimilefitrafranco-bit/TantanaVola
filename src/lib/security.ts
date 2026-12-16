@@ -99,7 +99,7 @@ export async function sha256Hex(input: string): Promise<string> {
 }
 
 export async function hashPin(pin: string, salt: string): Promise<string> {
-  // Iterated salted SHA-256 matching Google Apps Script Utilities.computeDigest compatibility
+  // Iterated salted SHA-256 PIN hashing
   let current = `${salt}:${pin}`;
   for (let i = 0; i < 1000; i++) {
     current = await sha256Hex(current);
@@ -126,13 +126,12 @@ export function isCustomerIdValid(id: string): boolean {
   return /^[a-zA-Z0-9_-]{3,48}$/.test(id.trim());
 }
 
-export function isWebAppUrlValid(url: string): boolean {
+export function isHttpsApiUrlValid(url: string): boolean {
   if (!url.trim()) return false;
   try {
     const parsed = new URL(url.trim());
     if (parsed.protocol !== 'https:') return false;
     const host = parsed.hostname.toLowerCase();
-    // Allow Google Apps Script deployment domains or explicitly configured HTTPS backend
     if (
       host === 'localhost' ||
       host === '127.0.0.1' ||
@@ -142,11 +141,7 @@ export function isWebAppUrlValid(url: string): boolean {
     ) {
       return false;
     }
-    return (
-      host === 'script.google.com' ||
-      host === 'script.googleusercontent.com' ||
-      host.endsWith('.run.app')
-    );
+    return Boolean(host);
   } catch {
     return false;
   }
@@ -201,8 +196,7 @@ export interface PublicCustomerLinkPayload {
   v: 1;
   cid: string;
   name: string;
-  mode: 'local' | 'gas';
-  url?: string;
+  mode: 'local' | 'cloud';
 }
 
 export function encodeCustomerLinkPayload(
@@ -214,7 +208,6 @@ export function encodeCustomerLinkPayload(
     cid: payload.cid,
     name: payload.name,
     mode: payload.mode,
-    url: payload.mode === 'gas' ? payload.url : undefined,
   });
   const bytes = new TextEncoder().encode(json);
   let binary = '';
@@ -238,16 +231,12 @@ export function decodeCustomerLinkPayload(
     if (!parsed || parsed.v !== 1 || !parsed.cid || !isCustomerIdValid(parsed.cid)) {
       return null;
     }
-    const mode = parsed.mode === 'gas' ? 'gas' : 'local';
-    if (mode === 'gas' && (!parsed.url || !isWebAppUrlValid(parsed.url))) {
-      return null;
-    }
+    const mode = parsed.mode === 'cloud' ? 'cloud' : 'local';
     return {
       v: 1,
       cid: parsed.cid.trim(),
       name: String(parsed.name || parsed.cid).slice(0, 60),
       mode,
-      url: mode === 'gas' ? parsed.url : undefined,
     };
   } catch {
     return null;

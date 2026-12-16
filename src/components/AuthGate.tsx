@@ -456,7 +456,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                         onClick={() => switchMode('forgot')}
                         className="text-xs font-medium text-teal-800 hover:underline py-1"
                       >
-                        Hadino ny teny miafina?
+                        Adino ny teny miafina?
                       </button>
                     </div>
                     <input
@@ -573,12 +573,12 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     <span>Hiverina amin’ny fidirana</span>
                   </button>
 
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <h2 className="text-sm font-bold text-slate-900">
                       Fanavaozana teny miafina
                     </h2>
-                    <p className="text-xs text-slate-600">
-                      Soraty ny mailakao handefasana fangatahana fanavaozana teny miafina.
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      Soraty eto ny adiresy mailakao handefasana fangatahana. Raha tsy mbola voarindra ny fandefasana mailaka mandeha ho azy dia azonao atao koa ny mangataka teny miafina vonjimaika na rohy fanavaozana amin’ny mpitantana TantanaVola.
                     </p>
                   </div>
 
@@ -603,7 +603,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     className="tv-btn-primary w-full text-sm"
                   >
                     <Mail className="h-4 w-4 shrink-0" />
-                    <span>{busy ? 'Mandefa...' : 'Mangataka fanavaozana teny miafina'}</span>
+                    <span>{busy ? 'Mandefa...' : 'Handefa fangatahana fanavaozana'}</span>
                   </button>
 
                   <div className="border-t border-slate-100 pt-3">
@@ -717,7 +717,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           <div className="flex items-start gap-2 border-t border-slate-100 pt-4 text-xs text-slate-500">
             <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
             <span className="leading-relaxed">
-              Voaaro eo amin’ny lohamilina ny fanamarinana alalana, ary mitokana tanteraka ny angona sy ny Google Sheets ho an’ny mpanjifa tsirairay.
+              Voaaro eo amin’ny lohamilina ny fanamarinana alalana, ary mitokana tanteraka ny angon’ny mpanjifa tsirairay.
             </span>
           </div>
         </div>

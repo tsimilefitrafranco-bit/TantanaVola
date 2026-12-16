@@ -1,32 +1,39 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Check,
-  CheckCircle2,
-  Cloud,
+  Clock,
   Copy,
+  DatabaseBackup,
   Download,
+  History,
   KeyRound,
   PauseCircle,
   Plus,
   RefreshCw,
-  ShieldAlert,
   ShieldCheck,
   Trash2,
+  Upload,
   UserCheck,
+  UserCog,
   UserX,
-  Wrench,
 } from 'lucide-react';
-import type { AccountLicenseStatus, AdminCustomerItem } from '../types/finance';
+import type {
+  AccountLicenseStatus,
+  AdminCustomerItem,
+  AuditLogItem,
+} from '../types/finance';
 import {
   createAdminCustomer,
   deleteAdminCustomer,
+  exportAdminBackup,
   generateCustomerResetToken,
-  initCustomerGasDatabase,
+  issueCustomerTemporaryPassword,
+  listAdminAuditLogs,
   listAdminCustomers,
-  testCustomerGasConnection,
+  restoreAdminBackup,
   updateAdminCustomer,
 } from '../lib/authClient';
-import { APPS_SCRIPT_CODE_GS } from '../lib/appsScriptTemplate';
+import { ConfirmDialog } from './ConfirmDialog';
 
 interface AdminViewProps {
   currentAdminId: string;
@@ -46,8 +53,14 @@ const STATUS_STYLES: Record<AccountLicenseStatus, string> = {
   revoked: 'border-red-200 bg-red-50 text-red-800',
 };
 
+function formatDateTimeShort(iso?: string): string {
+  if (!iso) return 'Mbola tsy nisy';
+  return iso.slice(0, 16).replace('T', ' ');
+}
+
 export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
   const [customers, setCustomers] = useState<AdminCustomerItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<'all' | AccountLicenseStatus>('all');
   const [search, setSearch] = useState('');
@@ -59,22 +72,28 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [generateTempOnCreate, setGenerateTempOnCreate] = useState(true);
+  const [requireChangeOnCreate, setRequireChangeOnCreate] = useState(true);
   const [newStatus, setNewStatus] = useState<AccountLicenseStatus>('active');
-  const [newWebAppUrl, setNewWebAppUrl] = useState('');
-  const [newSpreadsheetId, setNewSpreadsheetId] = useState('');
   const [newNotes, setNewNotes] = useState('');
   const [createBusy, setCreateBusy] = useState(false);
 
-  // Edit customer modal/inline state
+  // Edit customer inline state
   const [editingCustomer, setEditingCustomer] = useState<AdminCustomerItem | null>(null);
   const [editName, setEditName] = useState('');
-  const [editWebAppUrl, setEditWebAppUrl] = useState('');
-  const [editSpreadsheetId, setEditSpreadsheetId] = useState('');
-  const [editGasCustomerId, setEditGasCustomerId] = useState('');
   const [editNotes, setEditNotes] = useState('');
   const [editNewPassword, setEditNewPassword] = useState('');
 
-  // Issued password reset link display
+  // Issued one-time temporary password display
+  const [issuedTempInfo, setIssuedTempInfo] = useState<{
+    fullName: string;
+    email: string;
+    temporaryPassword: string;
+    expiresAt: string;
+  } | null>(null);
+  const [copiedTemp, setCopiedTemp] = useState(false);
+
+  // Issued one-time reset link display
   const [issuedResetInfo, setIssuedResetInfo] = useState<{
     email: string;
     resetUrl: string;
@@ -82,28 +101,34 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
   } | null>(null);
   const [copiedReset, setCopiedReset] = useState(false);
 
-  // Code.gs viewer & inline delete confirmation
-  const [showCodeGs, setShowCodeGs] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  // Delete confirmation & Backup restore confirmation
+  const [deleteTarget, setDeleteTarget] = useState<AdminCustomerItem | null>(null);
+  const [pendingRestorePayload, setPendingRestorePayload] = useState<unknown | null>(null);
+  const [backupBusy, setBackupBusy] = useState(false);
 
-  const loadCustomers = useCallback(async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
-    const res = await listAdminCustomers();
+    const [custRes, logsRes] = await Promise.all([
+      listAdminCustomers(),
+      listAdminAuditLogs(),
+    ]);
     setLoading(false);
-    if (res.ok && res.data?.customers) {
-      setCustomers(res.data.customers);
+    if (custRes.ok && custRes.data?.customers) {
+      setCustomers(custRes.data.customers);
     } else {
       setFeedback({
         ok: false,
-        msg: res.messageMg || 'Tsy afaka naka ny lisitry ny mpanjifa.',
+        msg: custRes.messageMg || 'Tsy afaka naka ny lisitry ny mpanjifa.',
       });
+    }
+    if (logsRes.ok && logsRes.data?.logs) {
+      setAuditLogs(logsRes.data.logs);
     }
   }, []);
 
   useEffect(() => {
-    void loadCustomers();
-  }, [loadCustomers]);
+    void loadData();
+  }, [loadData]);
 
   const counts = useMemo(() => {
     const onlyCustomers = customers.filter((c) => c.role === 'customer');
@@ -124,7 +149,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
         q &&
         !c.fullName.toLowerCase().includes(q) &&
         !c.email.toLowerCase().includes(q) &&
-        !c.gasCustomerId.toLowerCase().includes(q)
+        !(c.notes || '').toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -164,26 +189,43 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
     const res = await createAdminCustomer({
       fullName: newName.trim(),
       email: newEmail.trim(),
-      password: newPassword,
+      password: generateTempOnCreate ? undefined : newPassword,
+      generateTemporaryPassword: generateTempOnCreate,
+      requirePasswordChange: generateTempOnCreate || requireChangeOnCreate,
       status: newStatus,
-      webAppUrl: newWebAppUrl.trim(),
-      spreadsheetId: newSpreadsheetId.trim(),
       notes: newNotes.trim(),
     });
     setCreateBusy(false);
+
     if (!res.ok || !res.data?.customer) {
       setFeedback({ ok: false, msg: res.messageMg || 'Tsy tontosa ny famoronana.' });
       return;
     }
-    setCustomers((prev) => [res.data!.customer, ...prev]);
+
+    const created = res.data.customer;
+    setCustomers((prev) => [created, ...prev]);
+    if (res.data.temporaryPassword) {
+      setIssuedTempInfo({
+        fullName: created.fullName,
+        email: created.email,
+        temporaryPassword: res.data.temporaryPassword,
+        expiresAt: res.data.tempPasswordExpiresAt || new Date().toISOString(),
+      });
+      setCopiedTemp(false);
+    }
+
     setNewName('');
     setNewEmail('');
     setNewPassword('');
-    setNewWebAppUrl('');
-    setNewSpreadsheetId('');
     setNewNotes('');
     setShowCreateForm(false);
-    setFeedback({ ok: true, msg: 'Voaforona ny kaontin’ny mpanjifa vaovao.' });
+    setFeedback({
+      ok: true,
+      msg: res.messageMg || 'Voaforona ny kaontin’ny mpanjifa vaovao.',
+    });
+    void listAdminAuditLogs().then((r) => {
+      if (r.ok && r.data?.logs) setAuditLogs(r.data.logs);
+    });
   };
 
   const handleChangeStatus = async (c: AdminCustomerItem, status: AccountLicenseStatus) => {
@@ -196,7 +238,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
       return;
     }
     setCustomers((prev) => prev.map((x) => (x.id === c.id ? res.data!.customer : x)));
-    setConfirmDeleteId(null);
     setFeedback({
       ok: true,
       msg:
@@ -206,28 +247,33 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
           ? `Naato vetivety ny fidirana ho an’i ${c.fullName}.`
           : `Nosakanana ny fidirana ho an’i ${c.fullName}.`,
     });
+    void listAdminAuditLogs().then((r) => {
+      if (r.ok && r.data?.logs) setAuditLogs(r.data.logs);
+    });
   };
 
-  const handleDeleteCustomer = async (c: AdminCustomerItem) => {
+  const handleConfirmDeleteCustomer = async () => {
+    if (!deleteTarget) return;
+    const c = deleteTarget;
+    setDeleteTarget(null);
     setBusyId(c.id);
     setFeedback(null);
     const res = await deleteAdminCustomer(c.id);
     setBusyId(null);
-    setConfirmDeleteId(null);
     if (!res.ok) {
       setFeedback({ ok: false, msg: res.messageMg || 'Tsy tontosa ny famafana.' });
       return;
     }
     setCustomers((prev) => prev.filter((x) => x.id !== c.id));
-    setFeedback({ ok: true, msg: `Voafafa ny kaontin’i ${c.fullName}.` });
+    setFeedback({ ok: true, msg: `Voafafa ny kaonty sy ny tahirim-bolan’i ${c.fullName}.` });
+    void listAdminAuditLogs().then((r) => {
+      if (r.ok && r.data?.logs) setAuditLogs(r.data.logs);
+    });
   };
 
   const startEdit = (c: AdminCustomerItem) => {
     setEditingCustomer(c);
     setEditName(c.fullName);
-    setEditWebAppUrl(c.webAppUrl);
-    setEditSpreadsheetId(c.spreadsheetId);
-    setEditGasCustomerId(c.gasCustomerId);
     setEditNotes(c.notes || '');
     setEditNewPassword('');
   };
@@ -240,9 +286,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
 
     const res = await updateAdminCustomer(editingCustomer.id, {
       fullName: editName.trim(),
-      webAppUrl: editWebAppUrl.trim(),
-      spreadsheetId: editSpreadsheetId.trim(),
-      gasCustomerId: editGasCustomerId.trim(),
       notes: editNotes.trim(),
       newPassword: editNewPassword.trim() ? editNewPassword : undefined,
     });
@@ -257,9 +300,38 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
     );
     setEditingCustomer(null);
     setFeedback({ ok: true, msg: 'Voatahiry ny fanovana ho an’ny mpanjifa.' });
+    void listAdminAuditLogs().then((r) => {
+      if (r.ok && r.data?.logs) setAuditLogs(r.data.logs);
+    });
   };
 
-  const handleIssueReset = async (c: AdminCustomerItem) => {
+  const handleIssueTempPassword = async (c: AdminCustomerItem) => {
+    setBusyId(c.id);
+    setFeedback(null);
+    const res = await issueCustomerTemporaryPassword(c.id);
+    setBusyId(null);
+    if (!res.ok || !res.data?.temporaryPassword) {
+      setFeedback({
+        ok: false,
+        msg: res.messageMg || 'Tsy afaka namorona teny miafina vonjimaika.',
+      });
+      return;
+    }
+    setIssuedTempInfo({
+      fullName: c.fullName,
+      email: c.email,
+      temporaryPassword: res.data.temporaryPassword,
+      expiresAt: res.data.expiresAt,
+    });
+    setCopiedTemp(false);
+    setCustomers((prev) => prev.map((x) => (x.id === c.id ? res.data!.customer : x)));
+    setFeedback({ ok: true, msg: res.messageMg || 'Voaforona ny teny miafina vonjimaika.' });
+    void listAdminAuditLogs().then((r) => {
+      if (r.ok && r.data?.logs) setAuditLogs(r.data.logs);
+    });
+  };
+
+  const handleIssueResetLink = async (c: AdminCustomerItem) => {
     setBusyId(c.id);
     setFeedback(null);
     const res = await generateCustomerResetToken(c.id);
@@ -274,44 +346,77 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
       resetToken: res.data.resetToken,
     });
     setCopiedReset(false);
-    await loadCustomers();
+    await loadData();
     setFeedback({ ok: true, msg: res.messageMg || 'Voaforona ny rohy fanavaozana.' });
   };
 
-  const handleTestGas = async (c: AdminCustomerItem) => {
-    setBusyId(c.id);
+  const handleDownloadCentralBackup = async () => {
+    setBackupBusy(true);
     setFeedback(null);
-    const res = await testCustomerGasConnection(c.id);
-    setBusyId(null);
-    setFeedback({
-      ok: res.ok,
-      msg: res.ok
-        ? `Nifandray tsara ny Google Apps Script an’i ${c.fullName}.`
-        : res.messageMg || 'Tsy nahomby ny fifandraisana Google Sheets.',
-    });
-  };
-
-  const handleInitGas = async (c: AdminCustomerItem) => {
-    setBusyId(c.id);
-    setFeedback(null);
-    const res = await initCustomerGasDatabase(c.id);
-    setBusyId(null);
-    setFeedback({
-      ok: res.ok,
-      msg: res.ok
-        ? `Voaforona ny takelaka Google Sheets ho an’i ${c.fullName}.`
-        : res.messageMg || 'Tsy tontosa ny fanomanana Google Sheets.',
-    });
-  };
-
-  const handleDownloadCodeGs = () => {
-    const blob = new Blob([APPS_SCRIPT_CODE_GS], { type: 'text/plain;charset=utf-8' });
+    const res = await exportAdminBackup();
+    setBackupBusy(false);
+    if (!res.ok || !res.data?.backup) {
+      setFeedback({ ok: false, msg: res.messageMg || 'Tsy afaka namoaka ny tahiry foibe.' });
+      return;
+    }
+    const payload = JSON.stringify(res.data.backup, null, 2);
+    const blob = new Blob([payload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'Code.gs';
+    a.download = `tantanavola-tahiry-foibe-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
     a.click();
+    document.body.removeChild(a);
     URL.revokeObjectURL(url);
+    setFeedback({ ok: true, msg: 'Voasintona ny rakitra tahiry fiarovana foibe.' });
+    void listAdminAuditLogs().then((r) => {
+      if (r.ok && r.data?.logs) setAuditLogs(r.data.logs);
+    });
+  };
+
+  const handleSelectRestoreFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result || '')) as Record<string, unknown>;
+        if (!parsed || parsed.version !== 1 || !parsed.ledgers) {
+          setFeedback({ ok: false, msg: 'Tsy ara-dalàna ity rakitra tahiry foibe ity.' });
+          return;
+        }
+        setPendingRestorePayload(parsed);
+      } catch {
+        setFeedback({ ok: false, msg: 'Tsy afaka namaky ny rakitra tahiry JSON.' });
+      }
+    };
+    reader.onerror = () => {
+      setFeedback({ ok: false, msg: 'Tsy afaka namaky ny rakitra tahiry.' });
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmRestore = async () => {
+    if (!pendingRestorePayload) return;
+    const payload = pendingRestorePayload;
+    setPendingRestorePayload(null);
+    setBackupBusy(true);
+    setFeedback(null);
+    const res = await restoreAdminBackup(payload);
+    setBackupBusy(false);
+    if (!res.ok) {
+      setFeedback({ ok: false, msg: res.messageMg || 'Tsy tontosa ny famerenana tahiry.' });
+      return;
+    }
+    setFeedback({
+      ok: true,
+      msg:
+        res.messageMg ||
+        `Voaverina soa aman-tsara ny tahirim-bolan’ny mpanjifa ${res.data?.restoredLedgersCount ?? 0}.`,
+    });
+    await loadData();
   };
 
   return (
@@ -321,14 +426,14 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
         <div className="min-w-0">
           <h2 className="tv-page-title">Fitantanana mpanjifa sy fahazoan-dalana</h2>
           <p className="mt-1 tv-page-desc">
-            Fanamarinana ny fividianana indray mandeha, fankatoavana kaonty, ary famatorana ny Google Sheets manokana ho an’ny mpanjifa tsirairay.
+            Fankatoavana ny kaontin’ny mpanjifa, fanaraha-maso ny fahazoan-dalana raikitra, fanavaozana teny miafina, ary fitahirizana foibe TantanaVola.
           </p>
         </div>
 
         <div className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:flex sm:items-center gap-2 sm:shrink-0 min-w-0">
           <button
             type="button"
-            onClick={loadCustomers}
+            onClick={loadData}
             className="tv-btn-secondary w-full sm:w-auto"
           >
             <RefreshCw className="h-4 w-4 shrink-0" />
@@ -382,6 +487,58 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
         </div>
       )}
 
+      {/* One-time Issued Temporary Password Panel */}
+      {issuedTempInfo && (
+        <div
+          data-testid="temp-password-panel"
+          className="tv-card border-amber-300 bg-amber-50/80 space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-bold text-amber-950">
+              Teny miafina vonjimaika ho an’i {issuedTempInfo.fullName} ({issuedTempInfo.email}):
+            </p>
+            <button
+              type="button"
+              onClick={() => setIssuedTempInfo(null)}
+              className="text-xs font-semibold text-slate-700 hover:text-slate-900"
+            >
+              Akatony
+            </button>
+          </div>
+          <p className="text-xs text-amber-900 leading-relaxed">
+            Manan-kery mandritra ny 24 ora (hatramin’ny {formatDateTimeShort(issuedTempInfo.expiresAt)}) ary tsy hiseho intsony rehefa akatona ity takelaka ity. Tsy maintsy manova teny miafina ilay mpanjifa vao tafiditra.
+          </p>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <input
+              type="text"
+              readOnly
+              value={issuedTempInfo.temporaryPassword}
+              aria-label="Teny miafina vonjimaika"
+              className="tv-input mt-0 bg-white font-mono text-sm font-bold text-slate-900"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await copySafely(issuedTempInfo.temporaryPassword);
+                if (ok) {
+                  setCopiedTemp(true);
+                  setTimeout(() => setCopiedTemp(false), 2000);
+                }
+              }}
+              className="tv-btn-secondary w-full sm:w-auto shrink-0"
+            >
+              {copiedTemp ? (
+                <Check className="h-3.5 w-3.5 text-teal-700" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>{copiedTemp ? 'Voakopy' : 'Adikao ny teny miafina'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* One-time Issued Reset Link Panel */}
       {issuedResetInfo && (
         <div className="tv-card border-sky-200 bg-sky-50/70 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -414,7 +571,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
             }}
             className="tv-btn-secondary w-full sm:w-auto"
           >
-            {copiedReset ? <Check className="h-3.5 w-3.5 text-teal-700" /> : <Copy className="h-3.5 w-3.5" />}
+            {copiedReset ? (
+              <Check className="h-3.5 w-3.5 text-teal-700" />
+            ) : (
+              <Copy className="h-3.5 w-3.5" />
+            )}
             <span>{copiedReset ? 'Voakopy ny rohy' : 'Adikao ny rohy fanavaozana'}</span>
           </button>
         </div>
@@ -454,20 +615,6 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
               />
             </div>
             <div className="min-w-0">
-              <label htmlFor="adm-new-pass" className="block text-xs font-medium text-slate-700">
-                Teny miafina voalohany (8+ tarehin-tsoratra)
-              </label>
-              <input
-                id="adm-new-pass"
-                type="password"
-                required
-                minLength={8}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="tv-input"
-              />
-            </div>
-            <div className="min-w-0">
               <label htmlFor="adm-new-status" className="block text-xs font-medium text-slate-700">
                 Sata fividianana
               </label>
@@ -483,42 +630,64 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                 <option value="revoked">Voasakana</option>
               </select>
             </div>
-            <div className="min-w-0 sm:col-span-2">
-              <label htmlFor="adm-new-gas" className="block text-xs font-medium text-slate-700">
-                Adiresy Google Apps Script manokana (Web App URL)
+
+            <div className="min-w-0 sm:col-span-2 lg:col-span-3 space-y-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+              <label className="flex items-start gap-2.5 text-xs font-medium text-slate-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={generateTempOnCreate}
+                  onChange={(e) => setGenerateTempOnCreate(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 shrink-0"
+                />
+                <span>
+                  Hamorona teny miafina vonjimaika avy hatrany (manan-kery 24 ora ary asaina manova ny mpanjifa rehefa miditra)
+                </span>
               </label>
-              <input
-                id="adm-new-gas"
-                type="url"
-                value={newWebAppUrl}
-                onChange={(e) => setNewWebAppUrl(e.target.value)}
-                placeholder="https://script.google.com/macros/s/.../exec"
-                className="tv-input font-mono text-xs"
-              />
+
+              {!generateTempOnCreate && (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-1">
+                  <div className="min-w-0">
+                    <label
+                      htmlFor="adm-new-pass"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Teny miafina voalohany (8+ tarehin-tsoratra)
+                    </label>
+                    <input
+                      id="adm-new-pass"
+                      type="password"
+                      required={!generateTempOnCreate}
+                      minLength={8}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="tv-input"
+                    />
+                  </div>
+                  <div className="flex items-end pb-1.5">
+                    <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={requireChangeOnCreate}
+                        onChange={(e) => setRequireChangeOnCreate(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 shrink-0"
+                      />
+                      <span>Asaina manova teny miafina amin’ny fidirana voalohany</span>
+                    </label>
+                  </div>
+                </div>
+              )}
             </div>
-            <div className="min-w-0">
-              <label htmlFor="adm-new-sheet" className="block text-xs font-medium text-slate-700">
-                ID Google Sheet (tsy voatery)
-              </label>
-              <input
-                id="adm-new-sheet"
-                type="text"
-                value={newSpreadsheetId}
-                onChange={(e) => setNewSpreadsheetId(e.target.value)}
-                placeholder="1AbCdEf..."
-                className="tv-input font-mono text-xs"
-              />
-            </div>
-            <div className="min-w-0 sm:col-span-2">
+
+            <div className="min-w-0 sm:col-span-2 lg:col-span-3">
               <label htmlFor="adm-new-notes" className="block text-xs font-medium text-slate-700">
-                Fanamarihana (tsy voatery)
+                Fanamarihana momba ny fividianana (tsy voatery)
               </label>
               <input
                 id="adm-new-notes"
                 type="text"
                 value={newNotes}
                 onChange={(e) => setNewNotes(e.target.value)}
-                placeholder="Ohatra: Fividianana raikitra (Mobile Money)"
+                placeholder="Ohatra: Fividianana raikitra (MVola / Orange Money)"
                 className="tv-input"
               />
             </div>
@@ -543,7 +712,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
         </form>
       )}
 
-      {/* Search & Status Filter */}
+      {/* Search, Filter & Customer Directory */}
       <div className="tv-card space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <input
@@ -597,10 +766,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
               return (
                 <div
                   key={c.id}
+                  data-testid={`customer-row-${c.email}`}
                   className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 space-y-3 min-w-0"
                 >
-                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="min-w-0 space-y-1">
+                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <p className="text-sm font-bold text-slate-900 break-words">
                           {c.fullName}
@@ -615,20 +785,39 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                         >
                           {STATUS_LABELS[c.status]}
                         </span>
-                      </div>
-                      <p className="text-xs text-slate-600 break-all">{c.email}</p>
-                      <p className="text-[11px] text-slate-500 break-words">
-                        Famantarana Sheets: <span className="font-mono">{c.gasCustomerId}</span> ·{' '}
-                        {c.hasGasConfigured ? (
-                          <span className="text-teal-800 font-medium">
-                            Mifandray amin’ny Google Sheets manokana
+                        {c.hasPendingResetRequest && (
+                          <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900">
+                            Nangataka fanavaozana teny miafina
                           </span>
-                        ) : (
-                          <span>Tsy mbola misy adiresy Apps Script</span>
                         )}
-                      </p>
+                        {c.mustChangePassword && (
+                          <span className="rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
+                            Teny miafina vonjimaika
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-xs text-slate-600 font-mono break-all">{c.email}</p>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3 shrink-0" />
+                          Noforonina: <span className="font-mono">{formatDateTimeShort(c.createdAt)}</span>
+                        </span>
+                        <span>
+                          Tafiditra farany:{' '}
+                          <span className="font-mono">{formatDateTimeShort(c.lastLoginAt)}</span>
+                        </span>
+                        {c.lastSyncedAt && (
+                          <span>
+                            Nifandrindra:{' '}
+                            <span className="font-mono">{formatDateTimeShort(c.lastSyncedAt)}</span>
+                          </span>
+                        )}
+                      </div>
+
                       {c.notes && (
-                        <p className="text-[11px] text-slate-500 break-words">
+                        <p className="text-[11px] text-slate-600 break-words">
                           Fanamarihana: {c.notes}
                         </p>
                       )}
@@ -643,7 +832,9 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                           className="tv-btn-primary min-h-[38px] px-3 text-xs"
                         >
                           <UserCheck className="h-3.5 w-3.5 shrink-0" />
-                          <span>Hanome alalana</span>
+                          <span>
+                            {c.status === 'pending' ? 'Hanome alalana' : 'Hamerina hiasa'}
+                          </span>
                         </button>
                       )}
                       {!isSelf && c.status === 'active' && (
@@ -674,66 +865,31 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                         onClick={() => (isEditing ? setEditingCustomer(null) : startEdit(c))}
                         className="tv-btn-secondary min-h-[38px] px-3 text-xs"
                       >
-                        <Wrench className="h-3.5 w-3.5 shrink-0" />
-                        <span>{isEditing ? 'Akatony' : 'Hametraka Sheets'}</span>
+                        <UserCog className="h-3.5 w-3.5 shrink-0" />
+                        <span>{isEditing ? 'Akatony' : 'Hanova'}</span>
                       </button>
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => handleIssueReset(c)}
-                        className="tv-btn-secondary min-h-[38px] px-3 text-xs"
+                        onClick={() => handleIssueTempPassword(c)}
+                        className="tv-btn-secondary min-h-[38px] px-3 text-xs border-amber-300 text-amber-900 hover:bg-amber-50"
                       >
                         <KeyRound className="h-3.5 w-3.5 shrink-0" />
                         <span>Hanavao teny miafina</span>
                       </button>
-                      {!isSelf && c.role !== 'admin' && c.status !== 'active' && (
-                        confirmDeleteId === c.id ? (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleDeleteCustomer(c)}
-                            className="tv-btn-danger min-h-[38px] px-3 text-xs"
-                          >
-                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                            <span>Hamafa tanteraka?</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setConfirmDeleteId(c.id)}
-                            className="tv-btn-secondary min-h-[38px] px-3 text-xs text-red-700 hover:bg-red-50"
-                          >
-                            <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                            <span>Fafao</span>
-                          </button>
-                        )
+                      {!isSelf && c.role !== 'admin' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setDeleteTarget(c)}
+                          className="tv-btn-secondary min-h-[38px] px-3 text-xs text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>Fafao</span>
+                        </button>
                       )}
                     </div>
                   </div>
-
-                  {c.hasGasConfigured && (
-                    <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-2.5">
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleTestGas(c)}
-                        className="tv-btn-secondary min-h-[36px] px-3 text-xs"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-teal-700 shrink-0" />
-                        <span>Andramo ny Sheets</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleInitGas(c)}
-                        className="tv-btn-secondary min-h-[36px] px-3 text-xs"
-                      >
-                        <Cloud className="h-3.5 w-3.5 text-teal-700 shrink-0" />
-                        <span>Amboary ny takelaka 12</span>
-                      </button>
-                    </div>
-                  )}
 
                   {isEditing && (
                     <form
@@ -755,42 +911,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                         </div>
                         <div className="min-w-0">
                           <label className="block text-xs font-medium text-slate-700">
-                            Famantarana Google Sheets (ID)
-                          </label>
-                          <input
-                            type="text"
-                            required
-                            value={editGasCustomerId}
-                            onChange={(e) => setEditGasCustomerId(e.target.value)}
-                            className="tv-input font-mono text-xs"
-                          />
-                        </div>
-                        <div className="min-w-0 sm:col-span-2">
-                          <label className="block text-xs font-medium text-slate-700">
-                            Adiresy Google Apps Script (Web App URL)
-                          </label>
-                          <input
-                            type="url"
-                            value={editWebAppUrl}
-                            onChange={(e) => setEditWebAppUrl(e.target.value)}
-                            placeholder="https://script.google.com/macros/s/.../exec"
-                            className="tv-input font-mono text-xs"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <label className="block text-xs font-medium text-slate-700">
-                            ID Spreadsheet (tsy voatery)
-                          </label>
-                          <input
-                            type="text"
-                            value={editSpreadsheetId}
-                            onChange={(e) => setEditSpreadsheetId(e.target.value)}
-                            className="tv-input font-mono text-xs"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <label className="block text-xs font-medium text-slate-700">
-                            Teny miafina vaovao (avelao ho foana raha tsy ovaina)
+                            Teny miafina vaovao vonjimaika (avelao ho foana raha tsy ovaina)
                           </label>
                           <input
                             type="password"
@@ -812,22 +933,33 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
                           />
                         </div>
                       </div>
-                      <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex sm:justify-end gap-2">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <button
                           type="button"
-                          onClick={() => setEditingCustomer(null)}
-                          className="tv-btn-secondary w-full sm:w-auto"
-                        >
-                          Ajanony
-                        </button>
-                        <button
-                          type="submit"
                           disabled={isBusy}
-                          className="tv-btn-primary w-full sm:w-auto"
+                          onClick={() => handleIssueResetLink(c)}
+                          className="tv-btn-secondary w-full sm:w-auto text-xs"
                         >
-                          <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                          <span>Tehirizo</span>
+                          <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                          <span>Hamorona rohy fanavaozana (15 minitra)</span>
                         </button>
+                        <div className="grid grid-cols-1 min-[400px]:grid-cols-2 sm:flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCustomer(null)}
+                            className="tv-btn-secondary w-full sm:w-auto"
+                          >
+                            Ajanony
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={isBusy}
+                            className="tv-btn-primary w-full sm:w-auto"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                            <span>Tehirizo</span>
+                          </button>
+                        </div>
                       </div>
                     </form>
                   )}
@@ -838,59 +970,99 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
         )}
       </div>
 
-      {/* Admin Code.gs Template Helper */}
-      <div className="tv-card space-y-3">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between min-w-0">
-          <div className="flex items-start gap-2 min-w-0">
-            <ShieldAlert className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
-            <div className="min-w-0">
-              <h3 className="tv-card-title">Kaody Google Apps Script (Code.gs) ho an’ny mpanjifa</h3>
-              <p className="text-xs text-slate-500">
-                Ampiasaina rehefa mametraka ny Google Sheets manokana ao amin’ny kaonty Google-n’ny mpanjifa vaovao.
-              </p>
-            </div>
-          </div>
-          <div className="grid grid-cols-1 min-[420px]:grid-cols-3 sm:flex sm:flex-wrap gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={async () => {
-                const ok = await copySafely(APPS_SCRIPT_CODE_GS);
-                if (ok) {
-                  setCopiedCode(true);
-                  setTimeout(() => setCopiedCode(false), 2000);
-                }
-              }}
-              className="tv-btn-secondary min-h-[38px] px-3 text-xs"
-            >
-              {copiedCode ? <Check className="h-3.5 w-3.5 text-teal-700" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{copiedCode ? 'Voakopy' : 'Adikao ny Code.gs'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleDownloadCodeGs}
-              className="tv-btn-secondary min-h-[38px] px-3 text-xs"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>Alaivo</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowCodeGs((v) => !v)}
-              className="tv-btn-secondary min-h-[38px] px-3 text-xs"
-            >
-              {showCodeGs ? 'Afeno' : 'Jereo ny kaody'}
-            </button>
+      {/* Centralized Backup & Restore */}
+      <div className="tv-card space-y-3.5">
+        <div className="flex items-start gap-2.5 min-w-0">
+          <DatabaseBackup className="h-5 w-5 text-teal-700 shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <h3 className="tv-card-title">Tahiry fiarovana foibe (Mpanjifa rehetra)</h3>
+            <p className="text-xs text-slate-600 leading-relaxed">
+              Misintona ny tahirim-bolan’ny mpanjifa rehetra voatahiry eo amin’ny lohamilina (tsy ahitana teny miafina mihitsy) na mamerina izany soa aman-tsara.
+            </p>
           </div>
         </div>
 
-        {showCodeGs && (
-          <div className="w-full max-w-full min-w-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-900">
-            <pre className="max-h-64 w-full max-w-full overflow-auto p-3.5 font-mono text-xs text-slate-100">
-              {APPS_SCRIPT_CODE_GS}
-            </pre>
+        <div className="grid grid-cols-1 sm:flex sm:flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={backupBusy}
+            onClick={handleDownloadCentralBackup}
+            className="tv-btn-secondary w-full sm:w-auto"
+          >
+            <Download className="h-3.5 w-3.5 shrink-0" />
+            <span>Alaivo ny tahiry foibe (.json)</span>
+          </button>
+
+          <label className="tv-btn-secondary w-full sm:w-auto cursor-pointer">
+            <Upload className="h-3.5 w-3.5 shrink-0" />
+            <span>Avereno avy amin’ny rakitra</span>
+            <input
+              type="file"
+              accept=".json,application/json"
+              onChange={handleSelectRestoreFile}
+              className="sr-only"
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Audit Log Panel */}
+      <div className="tv-card space-y-3">
+        <div className="flex items-center gap-2">
+          <History className="h-4 w-4 text-teal-700 shrink-0" />
+          <h3 className="tv-card-title">Tatitra ara-piarovana sy hetsika mpitantana</h3>
+        </div>
+
+        {auditLogs.length === 0 ? (
+          <p className="text-xs text-slate-500 py-3">
+            Mbola tsy misy hetsika voarakitra ao amin’ny tatitra.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+            {auditLogs.slice(0, 30).map((log) => (
+              <div
+                key={log.id}
+                className="py-2.5 flex flex-col gap-0.5 sm:flex-row sm:items-center sm:justify-between text-xs"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-slate-800 break-words">{log.summaryMg}</p>
+                  <p className="text-[11px] text-slate-500 break-all">
+                    Mpanatanteraka: {log.actorEmail}
+                    {log.targetEmail ? ` · Mpanjifa: ${log.targetEmail}` : ''}
+                  </p>
+                </div>
+                <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                  {formatDateTimeShort(log.timestamp)}
+                </span>
+              </div>
+            ))}
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Hamafa tanteraka ity mpanjifa ity?"
+        message={
+          deleteTarget
+            ? `Hamafa ny kaonty sy ny tahirim-bolan’i ${deleteTarget.fullName} (${deleteTarget.email}). Tsy azo averina intsony ity hetsika ity.`
+            : ''
+        }
+        confirmLabel="Eny, fafao tanteraka"
+        danger={true}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDeleteCustomer()}
+      />
+
+      <ConfirmDialog
+        open={pendingRestorePayload !== null}
+        title="Hamerina tahiry foibe ve ianao?"
+        message="Hamerina ny tahirim-bolan’ireo mpanjifa tafiditra ao anatin’ity rakitra ity ao amin’ny tahiry foibe TantanaVola."
+        confirmLabel="Eny, avereno izao"
+        danger={false}
+        onCancel={() => setPendingRestorePayload(null)}
+        onConfirm={() => void handleConfirmRestore()}
+      />
     </div>
   );
 };

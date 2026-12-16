@@ -4,12 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   type AccountLicenseStatus,
+  type AuditActionType,
+  type AuditLogEntry,
   type PasswordResetRecord,
   type ServerUserRecord,
   type UserRole,
   RESET_TOKEN_TTL_MS,
+  TEMP_PASSWORD_TTL_MS,
   constantTimeEqualHex,
-  hashGasPinCompat,
+  generateSecureTemporaryPassword,
   hashPasswordScrypt,
   isStrictGasWebAppUrl,
   isStrongEnoughPassword,
@@ -25,6 +28,7 @@ export interface PersistedStoreShape {
   signingSecret: string;
   users: Record<string, ServerUserRecord>;
   resetTokens: PasswordResetRecord[];
+  auditLogs?: AuditLogEntry[];
 }
 
 export interface AuthBlobBackend {
@@ -155,6 +159,7 @@ export class ServerAuthStore {
       signingSecret: parsed.signingSecret,
       users: parsed.users,
       resetTokens: Array.isArray(parsed.resetTokens) ? parsed.resetTokens : [],
+      auditLogs: Array.isArray(parsed.auditLogs) ? parsed.auditLogs : [],
     };
   }
 
@@ -175,6 +180,7 @@ export class ServerAuthStore {
       signingSecret: crypto.randomBytes(32).toString('hex'),
       users: {},
       resetTokens: [],
+      auditLogs: [],
     };
     this.writeSyncAtomic(fresh);
     return fresh;
@@ -329,8 +335,6 @@ export class ServerAuthStore {
       existing.updatedAt = now;
     } else {
       const id = `adm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-      const gasSalt = crypto.randomBytes(16).toString('hex');
-      const gasSecret = crypto.randomBytes(24).toString('hex');
       this.state.users[id] = {
         id,
         email: envEmail,
@@ -340,11 +344,7 @@ export class ServerAuthStore {
         purchaseType: 'one_time',
         passwordHash: hash,
         passwordSalt: salt,
-        gasCustomerId: `tv_${id}`,
-        webAppUrl: '',
-        spreadsheetId: '',
-        gasPinHash: hashGasPinCompat(gasSecret, gasSalt),
-        gasPinSalt: gasSalt,
+        mustChangePassword: false,
         tokenVersion: 1,
         failedLoginAttempts: 0,
         activatedAt: now,
@@ -437,6 +437,8 @@ export class ServerAuthStore {
     password: string;
     role: UserRole;
     status: AccountLicenseStatus;
+    mustChangePassword?: boolean;
+    tempPasswordExpiresAt?: number;
     gasCustomerId?: string;
     webAppUrl?: string;
     spreadsheetId?: string;
@@ -458,15 +460,11 @@ export class ServerAuthStore {
       .slice(0, 16)}`;
 
     let gasCustomerId = (params.gasCustomerId || '').trim();
-    if (!gasCustomerId) {
-      gasCustomerId = `tv_${id}`;
-    } else if (!isValidCustomerSlug(gasCustomerId)) {
+    if (gasCustomerId && !isValidCustomerSlug(gasCustomerId)) {
       throw new Error('INVALID_CUSTOMER_SLUG');
     }
 
     const { hash, salt } = hashPasswordScrypt(params.password);
-    const gasSalt = crypto.randomBytes(16).toString('hex');
-    const gasSecret = crypto.randomBytes(24).toString('hex');
     const now = new Date().toISOString();
 
     const record: ServerUserRecord = {
@@ -478,11 +476,11 @@ export class ServerAuthStore {
       purchaseType: 'one_time',
       passwordHash: hash,
       passwordSalt: salt,
-      gasCustomerId,
-      webAppUrl: cleanUrl,
-      spreadsheetId: (params.spreadsheetId || '').trim().slice(0, 140),
-      gasPinHash: hashGasPinCompat(gasSecret, gasSalt),
-      gasPinSalt: gasSalt,
+      mustChangePassword: Boolean(params.mustChangePassword),
+      tempPasswordExpiresAt: params.tempPasswordExpiresAt,
+      ...(gasCustomerId ? { gasCustomerId } : {}),
+      ...(cleanUrl ? { webAppUrl: cleanUrl } : {}),
+      ...(params.spreadsheetId ? { spreadsheetId: params.spreadsheetId.trim().slice(0, 140) } : {}),
       tokenVersion: 1,
       failedLoginAttempts: 0,
       activatedAt: params.status === 'active' ? now : undefined,
@@ -502,41 +500,19 @@ export class ServerAuthStore {
     patch: {
       fullName?: string;
       status?: AccountLicenseStatus;
-      webAppUrl?: string;
-      spreadsheetId?: string;
-      gasCustomerId?: string;
       notes?: string;
       newPassword?: string;
+      mustChangePassword?: boolean;
+      tempPasswordExpiresAt?: number | undefined;
       bumpTokenVersion?: boolean;
       failedLoginAttempts?: number;
       lockedUntil?: number | undefined;
+      lastLoginAt?: string;
       lastSyncedAt?: string;
-      gasPinHash?: string;
-      gasPinSalt?: string;
     }
   ): Promise<ServerUserRecord | null> {
     const user = this.state.users[id];
     if (!user) return null;
-
-    if (patch.webAppUrl !== undefined) {
-      const cleanUrl = patch.webAppUrl.trim();
-      if (cleanUrl && !isStrictGasWebAppUrl(cleanUrl)) {
-        throw new Error('INVALID_GAS_URL');
-      }
-      user.webAppUrl = cleanUrl;
-    }
-
-    if (patch.gasCustomerId !== undefined) {
-      const slug = patch.gasCustomerId.trim();
-      if (!isValidCustomerSlug(slug)) {
-        throw new Error('INVALID_CUSTOMER_SLUG');
-      }
-      user.gasCustomerId = slug;
-    }
-
-    if (patch.spreadsheetId !== undefined) {
-      user.spreadsheetId = patch.spreadsheetId.trim().slice(0, 140);
-    }
 
     if (patch.fullName !== undefined) {
       const cleanName = patch.fullName.trim().slice(0, 80);
@@ -557,6 +533,15 @@ export class ServerAuthStore {
       user.tokenVersion += 1;
       user.failedLoginAttempts = 0;
       user.lockedUntil = undefined;
+      user.mustChangePassword = patch.mustChangePassword ?? false;
+      user.tempPasswordExpiresAt = patch.tempPasswordExpiresAt;
+    } else {
+      if (patch.mustChangePassword !== undefined) {
+        user.mustChangePassword = patch.mustChangePassword;
+      }
+      if ('tempPasswordExpiresAt' in patch) {
+        user.tempPasswordExpiresAt = patch.tempPasswordExpiresAt;
+      }
     }
 
     const now = new Date().toISOString();
@@ -583,17 +568,42 @@ export class ServerAuthStore {
     if ('lockedUntil' in patch) {
       user.lockedUntil = patch.lockedUntil;
     }
+    if (patch.lastLoginAt !== undefined) {
+      user.lastLoginAt = patch.lastLoginAt;
+    }
     if (patch.lastSyncedAt !== undefined) {
       user.lastSyncedAt = patch.lastSyncedAt;
-    }
-    if (patch.gasPinHash !== undefined && patch.gasPinSalt !== undefined) {
-      user.gasPinHash = patch.gasPinHash;
-      user.gasPinSalt = patch.gasPinSalt;
     }
 
     user.updatedAt = now;
     await this.persist();
     return user;
+  }
+
+  async issueTemporaryPassword(
+    userId: string
+  ): Promise<{ user: ServerUserRecord; temporaryPassword: string; expiresAt: number }> {
+    const user = this.state.users[userId];
+    if (!user) throw new Error('USER_NOT_FOUND');
+
+    const temporaryPassword = generateSecureTemporaryPassword();
+    const expiresAt = Date.now() + TEMP_PASSWORD_TTL_MS;
+    const { hash, salt } = hashPasswordScrypt(temporaryPassword);
+
+    user.passwordHash = hash;
+    user.passwordSalt = salt;
+    user.mustChangePassword = true;
+    user.tempPasswordExpiresAt = expiresAt;
+    user.tokenVersion += 1;
+    user.failedLoginAttempts = 0;
+    user.lockedUntil = undefined;
+    user.updatedAt = new Date().toISOString();
+
+    // Clear any unused older reset tokens for this user since a fresh temporary password was issued
+    this.state.resetTokens = this.state.resetTokens.filter((rt) => rt.userId !== userId || rt.used);
+
+    await this.persist();
+    return { user, temporaryPassword, expiresAt };
   }
 
   async deleteCustomerUser(id: string): Promise<boolean> {
@@ -660,6 +670,8 @@ export class ServerAuthStore {
     const { hash, salt } = hashPasswordScrypt(newPassword);
     user.passwordHash = hash;
     user.passwordSalt = salt;
+    user.mustChangePassword = false;
+    user.tempPasswordExpiresAt = undefined;
     user.tokenVersion += 1;
     user.failedLoginAttempts = 0;
     user.lockedUntil = undefined;
@@ -667,5 +679,121 @@ export class ServerAuthStore {
 
     await this.persist();
     return user;
+  }
+
+  async recordAuditLog(params: {
+    actorId: string;
+    actorEmail: string;
+    action: AuditActionType;
+    targetUserId?: string;
+    targetEmail?: string;
+    summaryMg: string;
+  }): Promise<AuditLogEntry> {
+    const entry: AuditLogEntry = {
+      id: `aud_${crypto.randomUUID().replace(/-/g, '').slice(0, 14)}`,
+      timestamp: new Date().toISOString(),
+      actorId: params.actorId,
+      actorEmail: params.actorEmail,
+      action: params.action,
+      targetUserId: params.targetUserId,
+      targetEmail: params.targetEmail,
+      summaryMg: params.summaryMg.slice(0, 240),
+    };
+    const current = Array.isArray(this.state.auditLogs) ? this.state.auditLogs : [];
+    this.state.auditLogs = [entry, ...current].slice(0, 500);
+    await this.persist();
+    return entry;
+  }
+
+  listAuditLogs(limit = 100): AuditLogEntry[] {
+    const current = Array.isArray(this.state.auditLogs) ? this.state.auditLogs : [];
+    return current.slice(0, Math.max(1, Math.min(500, limit)));
+  }
+
+  getDataDir(): string {
+    return path.dirname(this.filePath);
+  }
+
+  exportSanitizedBackupUsers(): Array<{
+    id: string;
+    email: string;
+    fullName: string;
+    role: UserRole;
+    status: AccountLicenseStatus;
+    purchaseType: 'one_time';
+    mustChangePassword: boolean;
+    activatedAt?: string;
+    revokedAt?: string;
+    lastLoginAt?: string;
+    lastSyncedAt?: string;
+    notes?: string;
+    createdAt: string;
+    updatedAt: string;
+  }> {
+    return this.listAllUsers().map((u) => ({
+      id: u.id,
+      email: u.email,
+      fullName: u.fullName,
+      role: u.role,
+      status: u.status,
+      purchaseType: u.purchaseType,
+      mustChangePassword: Boolean(u.mustChangePassword),
+      activatedAt: u.activatedAt,
+      revokedAt: u.revokedAt,
+      lastLoginAt: u.lastLoginAt,
+      lastSyncedAt: u.lastSyncedAt,
+      notes: u.notes,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt,
+    }));
+  }
+
+  async restoreCustomerMetadata(
+    entries: Array<{
+      id?: string;
+      email?: string;
+      fullName?: string;
+      status?: AccountLicenseStatus;
+      notes?: string;
+    }>
+  ): Promise<{ updatedCount: number; skippedIds: string[] }> {
+    let updatedCount = 0;
+    const skippedIds: string[] = [];
+    const now = new Date().toISOString();
+
+    for (const item of entries) {
+      if (!item || typeof item !== 'object') continue;
+      const byId = typeof item.id === 'string' ? this.findUserById(item.id) : undefined;
+      const byEmail =
+        !byId && typeof item.email === 'string' ? this.findUserByEmail(item.email) : undefined;
+      const target = byId || byEmail;
+      if (!target) {
+        if (typeof item.id === 'string') skippedIds.push(item.id);
+        continue;
+      }
+      if (target.role === 'admin') continue;
+
+      if (typeof item.fullName === 'string' && item.fullName.trim()) {
+        target.fullName = item.fullName.trim().slice(0, 80);
+      }
+      if (
+        item.status === 'active' ||
+        item.status === 'pending' ||
+        item.status === 'suspended' ||
+        item.status === 'revoked'
+      ) {
+        target.status = item.status;
+      }
+      if (typeof item.notes === 'string') {
+        target.notes = item.notes.trim().slice(0, 400) || undefined;
+      }
+      target.updatedAt = now;
+      updatedCount += 1;
+    }
+
+    if (updatedCount > 0) {
+      await this.persist();
+    }
+    return { updatedCount, skippedIds };
   }
 }

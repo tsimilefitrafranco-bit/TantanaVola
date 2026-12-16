@@ -19,8 +19,10 @@ export interface AuthenticatedUser {
   role: UserRole;
   status: AccountLicenseStatus;
   purchaseType: 'one_time';
-  hasRemoteSync: boolean;
+  hasCentralSync: boolean;
+  mustChangePassword: boolean;
   activatedAt?: string;
+  lastLoginAt?: string;
   lastSyncedAt?: string;
   createdAt: string;
 }
@@ -32,17 +34,42 @@ export interface AdminCustomerItem {
   role: UserRole;
   status: AccountLicenseStatus;
   purchaseType: 'one_time';
-  gasCustomerId: string;
-  webAppUrl: string;
-  spreadsheetId: string;
-  hasGasConfigured: boolean;
   hasPendingResetRequest: boolean;
+  mustChangePassword: boolean;
+  tempPasswordExpiresAt?: number;
   activatedAt?: string;
   revokedAt?: string;
+  lastLoginAt?: string;
   lastSyncedAt?: string;
   notes?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export type AuditActionType =
+  | 'customer_created'
+  | 'customer_approved'
+  | 'customer_suspended'
+  | 'customer_reactivated'
+  | 'customer_blocked'
+  | 'customer_updated'
+  | 'customer_deleted'
+  | 'password_reset_temp'
+  | 'password_reset_token'
+  | 'password_forgot_request'
+  | 'password_changed'
+  | 'backup_exported'
+  | 'backup_restored';
+
+export interface AuditLogItem {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  actorEmail: string;
+  action: AuditActionType;
+  targetUserId?: string;
+  targetEmail?: string;
+  summaryMg: string;
 }
 
 export interface OfflineAuthSession {
@@ -305,8 +332,7 @@ export type SyncStatusState =
 export interface CustomerConfig {
   customerId: string;
   customerName: string;
-  mode: 'local' | 'gas';
-  webAppUrl: string;
+  mode: 'local' | 'cloud';
   backendVersion: string;
   pinEnabled: boolean;
   pinHash?: string;

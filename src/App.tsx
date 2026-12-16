@@ -76,9 +76,9 @@ import {
   mergeLedgers,
 } from './lib/syncEngine';
 import {
-  pingGasBackend,
-  pullGasLedger,
-  pushSyncBatchToGas,
+  pingCentralSync,
+  pullCentralLedger,
+  pushSyncBatchToServer,
 } from './lib/gasClient';
 import {
   fetchBootstrapStatus,
@@ -96,6 +96,7 @@ import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { AdminView } from './components/AdminView';
 import { AuthGate } from './components/AuthGate';
+import { ForcedPasswordChangeGate } from './components/ForcedPasswordChangeGate';
 import { PinGate } from './components/PinGate';
 import {
   OfflineIndicator,
@@ -171,16 +172,15 @@ export default function App() {
       ? {
           ...existing,
           customerName: user.fullName,
-          mode: user.hasRemoteSync ? 'gas' : 'local',
-          webAppUrl: '',
+          mode: user.hasCentralSync ? 'cloud' : 'local',
+          backendVersion: '2.0.0-central',
           updatedAt: nowIso,
         }
       : {
           customerId: user.id,
           customerName: user.fullName,
-          mode: user.hasRemoteSync ? 'gas' : 'local',
-          webAppUrl: '',
-          backendVersion: '1.0.0',
+          mode: user.hasCentralSync ? 'cloud' : 'local',
+          backendVersion: '2.0.0-central',
           pinEnabled: false,
           failedAttempts: 0,
           createdAt: nowIso,
@@ -206,6 +206,48 @@ export default function App() {
     setSessionNotice(null);
     setSection('dashboard');
     setUnlocked(!mergedCfg.pinEnabled);
+
+    const canSyncOnline =
+      (typeof navigator === 'undefined' || navigator.onLine) &&
+      user.hasCentralSync &&
+      !user.mustChangePassword;
+
+    if (canSyncOnline) {
+      const pullRes = await pullCentralLedger();
+      if (pullRes.ok) {
+        if (pullRes.data?.ledger) {
+          const reconciled = mergeLedgers(pullRes.data.ledger, loadedLedger, ops);
+          await saveCustomerLedger(user.id, reconciled);
+          ledgerRef.current = reconciled;
+          setLedger(reconciled);
+        } else {
+          const hasLocalRecords =
+            loadedLedger.accounts.length > 1 ||
+            loadedLedger.incomes.length > 0 ||
+            loadedLedger.expenses.length > 0 ||
+            loadedLedger.receivables.length > 0 ||
+            loadedLedger.debts.length > 0 ||
+            loadedLedger.repayments.length > 0 ||
+            loadedLedger.savingsGoals.length > 0 ||
+            loadedLedger.savingsTransactions.length > 0 ||
+            loadedLedger.transfers.length > 0 ||
+            ops.length > 0;
+          if (hasLocalRecords) {
+            const pushRes = await pushSyncBatchToServer(ops, loadedLedger);
+            if (pushRes.ok) {
+              const confirmed = [
+                ...(pushRes.data?.appliedOpIds ?? []),
+                ...(pushRes.data?.skippedOpIds ?? []),
+              ];
+              const remaining = markConfirmedOperations(ops, confirmed);
+              await saveSyncQueue(user.id, remaining);
+              pendingOpsRef.current = remaining;
+              setPendingOps(remaining);
+            }
+          }
+        }
+      }
+    }
   }, []);
 
   const terminateSession = useCallback(async (notice?: string) => {
@@ -255,8 +297,7 @@ export default function App() {
         ? {
             ...prev,
             customerName: freshUser.fullName,
-            mode: freshUser.hasRemoteSync ? 'gas' : 'local',
-            webAppUrl: '',
+            mode: freshUser.hasCentralSync ? 'cloud' : 'local',
           }
         : prev
     );
@@ -369,7 +410,7 @@ export default function App() {
   const syncStatus: SyncStatusState = useMemo(() => {
     if (!isOnline) return 'offline';
     if (isSyncing) return 'syncing';
-    if (activeConfig?.mode === 'gas') {
+    if (activeConfig?.mode === 'cloud') {
       if (pendingOps.length > 0 && syncError) return 'error';
       if (pendingOps.length > 0) return 'pending';
       return 'synced';
@@ -405,7 +446,7 @@ export default function App() {
     [activeConfig]
   );
 
-  // Conflict-safe automatic & manual sync through server-verified GAS proxy
+  // Conflict-safe automatic & manual sync with centralized TantanaVola storage
   const syncPendingNow = useCallback(async (): Promise<{ ok: boolean; msg: string }> => {
     const currentLedger = ledgerRef.current;
     const opsToSync = pendingOpsRef.current;
@@ -413,8 +454,14 @@ export default function App() {
     if (!activeConfig || !currentLedger || !currentUser) {
       return { ok: false, msg: 'Tsy mbola voamarina ny kaonty.' };
     }
-    if (!currentUser.hasRemoteSync || activeConfig.mode !== 'gas') {
+    if (!currentUser.hasCentralSync || activeConfig.mode !== 'cloud') {
       return { ok: true, msg: 'Miasa amin’ny tahiry eto an-toerana ity kaonty ity.' };
+    }
+    if (currentUser.mustChangePassword) {
+      return {
+        ok: false,
+        msg: 'Mila manova ny teny miafina vonjimaika aloha ianao vao afaka mampifanaraka angona.',
+      };
     }
     if (!isOnline) {
       return {
@@ -446,7 +493,17 @@ export default function App() {
     setSyncError(null);
 
     try {
-      const res = await pushSyncBatchToGas(opsToSync, currentLedger);
+      const res = await pushSyncBatchToServer(opsToSync, currentLedger);
+
+      if (res.passwordChangeRequired) {
+        const nextUser = { ...currentUser, mustChangePassword: true };
+        authUserRef.current = nextUser;
+        setAuthUser(nextUser);
+        return {
+          ok: false,
+          msg: res.messageMg || 'Mila manova ny teny miafina vonjimaika aloha.',
+        };
+      }
 
       if (res.authRevoked) {
         await terminateSession(
@@ -460,7 +517,7 @@ export default function App() {
 
       if (!res.ok) {
         const errMsg =
-          res.messageMg || 'Tsy nahomby ny fampifanarahana amin’ny Google Sheets.';
+          res.messageMg || 'Tsy nahomby ny fampifanarahana tamin’ny lohamilina TantanaVola.';
         // NEVER delete local transactions or pending ops on server error
         const failedQueue = markFailedOperations(pendingOpsRef.current, errMsg);
         await saveSyncQueue(activeConfig.customerId, failedQueue);
@@ -503,7 +560,7 @@ export default function App() {
 
       return {
         ok: true,
-        msg: 'Tafiditra sy nifandrindra tsara tamin’ny Google Sheets ny angona rehetra.',
+        msg: 'Tafiditra sy nifandrindra tsara tao amin’ny TantanaVola ny angona rehetra.',
       };
     } finally {
       syncInFlightRef.current = false;
@@ -514,9 +571,10 @@ export default function App() {
   useEffect(() => {
     if (
       isOnline &&
-      authUser?.hasRemoteSync &&
+      authUser?.hasCentralSync &&
+      !authUser?.mustChangePassword &&
       unlocked &&
-      activeConfig?.mode === 'gas' &&
+      activeConfig?.mode === 'cloud' &&
       pendingOps.length > 0 &&
       !syncInFlightRef.current
     ) {
@@ -528,7 +586,15 @@ export default function App() {
       }, delayMs);
       return () => clearTimeout(timer);
     }
-  }, [isOnline, authUser?.hasRemoteSync, unlocked, activeConfig, pendingOps, syncPendingNow]);
+  }, [
+    isOnline,
+    authUser?.hasCentralSync,
+    authUser?.mustChangePassword,
+    unlocked,
+    activeConfig,
+    pendingOps,
+    syncPendingNow,
+  ]);
 
   // Secondary device PIN unlock handler
   const handleUnlock = async (
@@ -1123,21 +1189,21 @@ export default function App() {
     await handleSaveCustomerConfig(updated);
   };
 
-  const handleTestGasPing = async () => {
+  const handleTestSyncPing = async () => {
     if (!authUser) return { ok: false, msg: 'Tsy mbola tafiditra ny kaonty.' };
-    const res = await pingGasBackend();
+    const res = await pingCentralSync();
     if (res.authRevoked) {
       await terminateSession(res.messageMg);
     }
     return {
       ok: res.ok,
       msg: res.ok
-        ? `Nifandray tsara tamin’ny Google Apps Script (dika ${res.data?.backendVersion ?? '1.0.0'}).`
+        ? `Mifandray tsara amin’ny lohamilina TantanaVola (dika ${res.data?.backendVersion ?? '2.0.0-central'}).`
         : res.messageMg || 'Tsy nahomby ny fifandraisana.',
     };
   };
 
-  const handlePullFromGas = async () => {
+  const handlePullFromServer = async () => {
     if (!isOnline) {
       return {
         ok: false,
@@ -1150,7 +1216,7 @@ export default function App() {
         msg: 'Mila miditra kaonty aloha vao afaka misintona angona.',
       };
     }
-    const res = await pullGasLedger();
+    const res = await pullCentralLedger();
     if (res.authRevoked) {
       await terminateSession(res.messageMg);
       return { ok: false, msg: res.messageMg || 'Voasakana ny kaontinao.' };
@@ -1165,9 +1231,12 @@ export default function App() {
       await saveCustomerLedger(activeConfig.customerId, reconciled);
       ledgerRef.current = reconciled;
       setLedger(reconciled);
-      return { ok: true, msg: 'Voasintona sy nampifandraisina ny angona avy any amin’ny Google Sheets.' };
+      return {
+        ok: true,
+        msg: 'Voasintona sy nampifandraisina avy any amin’ny tahiry foibe TantanaVola ny angona.',
+      };
     }
-    return { ok: true, msg: 'Tsy mbola misy angona voatahiry any amin’ny Google Sheets.' };
+    return { ok: true, msg: 'Mbola tsy misy tahirim-bola voatahiry any amin’ny lohamilina.' };
   };
 
   const handleLogout = async () => {
@@ -1280,6 +1349,23 @@ export default function App() {
     );
   }
 
+  if (authUser.mustChangePassword) {
+    return (
+      <>
+        <ForcedPasswordChangeGate
+          user={authUser}
+          onPasswordChanged={async (updatedUser) => {
+            await activateAuthenticatedUser(updatedUser);
+            showToast('Voaova soa aman-tsara ny teny miafinao.');
+          }}
+          onLogout={handleLogout}
+        />
+        <OfflineIndicator />
+        <PWAUpdateBanner />
+      </>
+    );
+  }
+
   if (!activeConfig || !ledger || !summary) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
@@ -1359,8 +1445,8 @@ export default function App() {
             <p className="font-semibold text-slate-800 truncate">{authUser.fullName}</p>
             <p className="font-mono text-[11px] text-slate-500 truncate">{authUser.email}</p>
             <p className="truncate">
-              {authUser.hasRemoteSync
-                ? 'Google Sheets manokana'
+              {authUser.hasCentralSync
+                ? 'Tahiry an-tambajotra TantanaVola'
                 : 'Tahiry eto an-toerana'}
             </p>
           </div>
@@ -1559,9 +1645,14 @@ export default function App() {
               onUpdateProfile={handleUpdateProfile}
               onUpdateNotificationSettings={handleUpdateNotifSettings}
               onSetPin={handleSetPin}
-              onTestGasPing={handleTestGasPing}
+              onTestSyncPing={handleTestSyncPing}
               onSyncNow={syncPendingNow}
-              onPullFromGas={handlePullFromGas}
+              onPullFromServer={handlePullFromServer}
+              onUserUpdated={async (updatedUser) => {
+                await saveOfflineAuthSession(updatedUser);
+                authUserRef.current = updatedUser;
+                setAuthUser(updatedUser);
+              }}
               onResetEmptyData={handleResetEmptyData}
               onImportBackupJson={handleImportBackupJson}
               onLogout={handleLogout}

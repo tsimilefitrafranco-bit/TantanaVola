@@ -1,4 +1,9 @@
-import type { AdminCustomerItem, AuthenticatedUser, AccountLicenseStatus } from '../types/finance';
+import type {
+  AccountLicenseStatus,
+  AdminCustomerItem,
+  AuditLogItem,
+  AuthenticatedUser,
+} from '../types/finance';
 
 const API_BASE = String(import.meta.env.VITE_API_BASE_URL || '').replace(/\/+$/, '');
 
@@ -43,7 +48,6 @@ async function apiRequest<T>(
       parsed = null;
     }
 
-    // If an /api/* endpoint returned HTML (e.g. SPA fallback when Netlify Functions are missing) or non-JSON
     if (!parsed || (contentType.includes('text/html') && res.ok)) {
       const snippet = text.replace(/\s+/g, ' ').trim().slice(0, 140);
       const devDetail = `HTTP ${res.status} (${contentType || 'unknown'}): ${snippet || 'empty response'}`;
@@ -147,7 +151,9 @@ export async function fetchCurrentSession(): Promise<
   return apiRequest('/api/auth/me');
 }
 
-export async function requestPasswordRecovery(email: string): Promise<ApiResult> {
+export async function requestPasswordRecovery(
+  email: string
+): Promise<ApiResult<{ emailSent?: boolean }>> {
   return apiRequest('/api/auth/forgot-password', { method: 'POST', body: { email } });
 }
 
@@ -161,7 +167,7 @@ export async function resetPasswordWithToken(params: {
 export async function changeOwnPassword(params: {
   currentPassword: string;
   newPassword: string;
-}): Promise<ApiResult> {
+}): Promise<ApiResult<{ user?: AuthenticatedUser }>> {
   return apiRequest('/api/auth/change-password', { method: 'POST', body: params });
 }
 
@@ -175,13 +181,18 @@ export async function listAdminCustomers(): Promise<
 export async function createAdminCustomer(params: {
   email: string;
   fullName: string;
-  password: string;
+  password?: string;
+  generateTemporaryPassword?: boolean;
+  requirePasswordChange?: boolean;
   status: AccountLicenseStatus;
-  webAppUrl?: string;
-  spreadsheetId?: string;
-  gasCustomerId?: string;
   notes?: string;
-}): Promise<ApiResult<{ customer: AdminCustomerItem }>> {
+}): Promise<
+  ApiResult<{
+    customer: AdminCustomerItem;
+    temporaryPassword?: string;
+    tempPasswordExpiresAt?: string;
+  }>
+> {
   return apiRequest('/api/admin/customers', { method: 'POST', body: params });
 }
 
@@ -190,9 +201,6 @@ export async function updateAdminCustomer(
   patch: {
     fullName?: string;
     status?: AccountLicenseStatus;
-    webAppUrl?: string;
-    spreadsheetId?: string;
-    gasCustomerId?: string;
     notes?: string;
     newPassword?: string;
   }
@@ -200,6 +208,19 @@ export async function updateAdminCustomer(
   return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: patch,
+  });
+}
+
+export async function issueCustomerTemporaryPassword(id: string): Promise<
+  ApiResult<{
+    temporaryPassword: string;
+    expiresAt: string;
+    customer: AdminCustomerItem;
+  }>
+> {
+  return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}/temporary-password`, {
+    method: 'POST',
+    body: {},
   });
 }
 
@@ -212,23 +233,32 @@ export async function generateCustomerResetToken(id: string): Promise<
   });
 }
 
-export async function testCustomerGasConnection(id: string): Promise<ApiResult> {
-  return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}/test-gas`, {
-    method: 'POST',
-    body: {},
-  });
-}
-
-export async function initCustomerGasDatabase(id: string): Promise<ApiResult> {
-  return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}/init-gas`, {
-    method: 'POST',
-    body: {},
-  });
-}
-
 export async function deleteAdminCustomer(id: string): Promise<ApiResult> {
   return apiRequest(`/api/admin/customers/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     body: {},
+  });
+}
+
+export async function listAdminAuditLogs(): Promise<ApiResult<{ logs: AuditLogItem[] }>> {
+  return apiRequest('/api/admin/audit-logs');
+}
+
+export async function exportAdminBackup(): Promise<
+  ApiResult<{ backup: Record<string, unknown> }>
+> {
+  return apiRequest('/api/admin/backup');
+}
+
+export async function restoreAdminBackup(backupPayload: unknown): Promise<
+  ApiResult<{
+    restoredLedgersCount: number;
+    updatedUsersCount: number;
+    skippedUserIds: string[];
+  }>
+> {
+  return apiRequest('/api/admin/restore', {
+    method: 'POST',
+    body: { backup: backupPayload },
   });
 }

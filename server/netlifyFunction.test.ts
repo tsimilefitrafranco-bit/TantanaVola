@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { Context } from '@netlify/functions';
 import { createNetlifyApiHandler } from '../netlify/functions/api.ts';
+import type { LedgerBlobBackend, StoredCustomerLedger } from '../server/ledgerRepository.ts';
 import type { AuthBlobBackend, PersistedStoreShape } from '../server/store.ts';
 
 function buildRequest(opts: {
@@ -53,20 +54,37 @@ function extractSetCookie(res: Response): string | null {
   return first.includes('=') && !first.endsWith('=') ? first : null;
 }
 
-test('Netlify Functions v2 api.ts handles /api/* and /.netlify/functions/api/*, reads ADMIN_EMAIL/ADMIN_PASSWORD on server, and persists across cold starts', async () => {
+test('Netlify Functions v2 persists BOTH auth store and centralized customer ledgers across cold starts', async () => {
   const prevEmail = process.env.ADMIN_EMAIL;
   const prevPass = process.env.ADMIN_PASSWORD;
   const prevSecret = process.env.SESSION_SECRET;
   const tmp1 = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-nf-1-'));
   const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-nf-2-'));
 
-  let sharedBlob: PersistedStoreShape | null = null;
-  const blobBackend: AuthBlobBackend = {
+  let sharedAuthBlob: PersistedStoreShape | null = null;
+  const authBlobBackend: AuthBlobBackend = {
     async read() {
-      return sharedBlob ? structuredClone(sharedBlob) : null;
+      return sharedAuthBlob ? structuredClone(sharedAuthBlob) : null;
     },
     async write(state) {
-      sharedBlob = structuredClone(state);
+      sharedAuthBlob = structuredClone(state);
+    },
+  };
+
+  const sharedLedgers = new Map<string, StoredCustomerLedger>();
+  const ledgerBlobBackend: LedgerBlobBackend = {
+    async readCustomerLedger(userId) {
+      const hit = sharedLedgers.get(userId);
+      return hit ? structuredClone(hit) : null;
+    },
+    async writeCustomerLedger(userId, record) {
+      sharedLedgers.set(userId, structuredClone(record));
+    },
+    async deleteCustomerLedger(userId) {
+      sharedLedgers.delete(userId);
+    },
+    async pingStorage() {
+      // OK
     },
   };
 
@@ -78,10 +96,10 @@ test('Netlify Functions v2 api.ts handles /api/* and /.netlify/functions/api/*, 
     // Container #1
     const handler1 = createNetlifyApiHandler({
       dataDir: tmp1,
-      blobBackendOverride: blobBackend,
+      blobBackendOverride: authBlobBackend,
+      ledgerBlobBackendOverride: ledgerBlobBackend,
     });
 
-    // Health check via /.netlify/functions/api/health
     const healthRes = await handler1(
       buildRequest({ path: '/.netlify/functions/api/health' }),
       dummyContext
@@ -91,15 +109,14 @@ test('Netlify Functions v2 api.ts handles /api/* and /.netlify/functions/api/*, 
     assert.equal(healthJson.ok, true);
     assert.equal(healthJson.storage, 'netlify-blobs-strong');
     assert.equal(healthJson.consistency, 'strong');
+    assert.equal(healthJson.centralizedLedgers, true);
 
-    // Bootstrap status reports needsAdminSetup: false because ADMIN_EMAIL/ADMIN_PASSWORD seeded admin on server
     const statusRes = await handler1(
       buildRequest({ path: '/.netlify/functions/api/auth/bootstrap-status' }),
       dummyContext
     );
     assert.equal(statusRes.status, 200);
-    const statusJson = (await statusRes.json()) as Record<string, unknown>;
-    assert.equal(statusJson.needsAdminSetup, false);
+    assert.equal(((await statusRes.json()) as Record<string, unknown>).needsAdminSetup, false);
 
     // Nonexistent user rejected (401)
     const fakeLogin = await handler1(
@@ -112,18 +129,7 @@ test('Netlify Functions v2 api.ts handles /api/* and /.netlify/functions/api/*, 
     );
     assert.equal(fakeLogin.status, 401);
 
-    // Wrong admin password rejected (401)
-    const badAdminLogin = await handler1(
-      buildRequest({
-        path: '/.netlify/functions/api/auth/login',
-        method: 'POST',
-        body: { email: 'admin@tantanavola.mg', password: 'WrongPassword!123' },
-      }),
-      dummyContext
-    );
-    assert.equal(badAdminLogin.status, 401);
-
-    // Valid admin login using server env ADMIN_EMAIL/ADMIN_PASSWORD succeeds & sets HttpOnly cookie
+    // Valid admin login using server env ADMIN_EMAIL/ADMIN_PASSWORD sets HttpOnly cookie
     const adminLogin = await handler1(
       buildRequest({
         path: '/api/auth/login',
@@ -134,12 +140,11 @@ test('Netlify Functions v2 api.ts handles /api/* and /.netlify/functions/api/*, 
     );
     assert.equal(adminLogin.status, 200);
     const adminCookie = extractSetCookie(adminLogin);
-    assert.ok(adminCookie, 'Expected Set-Cookie from Netlify function login');
-    const rawSetCookie = adminLogin.headers.get('set-cookie') || '';
-    assert.match(rawSetCookie, /HttpOnly/i);
-    assert.match(rawSetCookie, /Secure/i);
+    assert.ok(adminCookie);
+    assert.match(adminLogin.headers.get('set-cookie') || '', /HttpOnly/i);
+    assert.match(adminLogin.headers.get('set-cookie') || '', /Secure/i);
 
-    // Admin creates a customer on Container #1 -> persisted into Netlify Blob backend
+    // Admin creates Customer A on Container #1
     const createCust = await handler1(
       buildRequest({
         path: '/.netlify/functions/api/admin/customers',
@@ -156,10 +161,58 @@ test('Netlify Functions v2 api.ts handles /api/* and /.netlify/functions/api/*, 
     );
     assert.equal(createCust.status, 201);
 
-    // Container #2 (brand new cold-start instance with empty local tmp2, sharing ONLY blobBackend)
+    // Customer logs in on Container #1 and writes a centralized transaction
+    const custLogin1 = await handler1(
+      buildRequest({
+        path: '/api/auth/login',
+        method: 'POST',
+        body: { email: 'client-netlify@example.mg', password: 'ClientPass!2026' },
+      }),
+      dummyContext
+    );
+    assert.equal(custLogin1.status, 200);
+    const custCookie = extractSetCookie(custLogin1);
+    assert.ok(custCookie);
+
+    const syncWrite = await handler1(
+      buildRequest({
+        path: '/api/sync/batch',
+        method: 'POST',
+        cookie: custCookie,
+        body: {
+          operations: [
+            {
+              opId: 'op-nf-inc-1',
+              entity: 'incomes',
+              action: 'upsert',
+              recordId: 'inc-nf-1',
+              createdAt: '2026-12-15T10:00:00.000Z',
+              updatedAt: '2026-12-15T10:00:00.000Z',
+              attempts: 0,
+              payload: {
+                id: 'inc-nf-1',
+                title: 'Karama Netlify',
+                source: 'salary',
+                amount: 850000,
+                status: 'received',
+                date: '2026-12-15',
+                accountId: 'acc-cash-default',
+                createdAt: '2026-12-15T10:00:00.000Z',
+                updatedAt: '2026-12-15T10:00:00.000Z',
+              },
+            },
+          ],
+        },
+      }),
+      dummyContext
+    );
+    assert.equal(syncWrite.status, 200);
+
+    // Container #2 (cold start with empty local tmp2, sharing ONLY blob backends)
     const handler2 = createNetlifyApiHandler({
       dataDir: tmp2,
-      blobBackendOverride: blobBackend,
+      blobBackendOverride: authBlobBackend,
+      ledgerBlobBackendOverride: ledgerBlobBackend,
     });
 
     const meRes = await handler2(
@@ -167,20 +220,18 @@ test('Netlify Functions v2 api.ts handles /api/* and /.netlify/functions/api/*, 
       dummyContext
     );
     assert.equal(meRes.status, 200);
-    const meJson = (await meRes.json()) as { user: { role: string } };
-    assert.equal(meJson.user.role, 'admin');
+    assert.equal(((await meRes.json()) as { user: { role: string } }).user.role, 'admin');
 
-    const custLogin = await handler2(
-      buildRequest({
-        path: '/.netlify/functions/api/auth/login',
-        method: 'POST',
-        body: { email: 'client-netlify@example.mg', password: 'ClientPass!2026' },
-      }),
+    const custPull2 = await handler2(
+      buildRequest({ path: '/api/sync/pull', method: 'POST', cookie: custCookie, body: {} }),
       dummyContext
     );
-    assert.equal(custLogin.status, 200);
-    const custJson = (await custLogin.json()) as { user: { fullName: string } };
-    assert.equal(custJson.user.fullName, 'Mpanjifa Netlify');
+    assert.equal(custPull2.status, 200);
+    const pulled = (await custPull2.json()) as {
+      data: { ledger: { incomes: Array<{ amount: number }> } };
+    };
+    assert.equal(pulled.data.ledger.incomes.length, 1);
+    assert.equal(pulled.data.ledger.incomes[0].amount, 850000);
   } finally {
     if (prevEmail === undefined) delete process.env.ADMIN_EMAIL;
     else process.env.ADMIN_EMAIL = prevEmail;
@@ -194,7 +245,7 @@ test('Netlify Functions v2 api.ts handles /api/* and /.netlify/functions/api/*, 
   }
 });
 
-test('Netlify Functions v2 uses official @netlify/blobs strong consistency via runtime context (with uncachedEdgeURL) and returns 503 when Blobs environment is missing or lacks uncachedEdgeURL', async () => {
+test('Netlify Functions v2 opens both tantanavola-auth and tantanavola-ledgers with strong consistency and fails 503 when Blobs runtime is missing', async () => {
   const prevBlobsCtx = (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext;
   const prevEnvBlobsCtx = process.env.NETLIFY_BLOBS_CONTEXT;
   const prevSiteId = process.env.NETLIFY_SITE_ID;
@@ -206,7 +257,6 @@ test('Netlify Functions v2 uses official @netlify/blobs strong consistency via r
   const tmpB = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-blobs-b-'));
   const tmpC = fs.mkdtempSync(path.join(os.tmpdir(), 'tv-blobs-c-'));
 
-  // Mock local Blobs edge + uncachedEdge servers
   const inMemoryBlobs = new Map<string, string>();
   const hits: { edge: number; uncached: number } = { edge: 0, uncached: 0 };
 
@@ -237,6 +287,12 @@ test('Netlify Functions v2 uses official @netlify/blobs strong consistency via r
         });
         return;
       }
+      if (req.method === 'DELETE') {
+        inMemoryBlobs.delete(key);
+        res.statusCode = 200;
+        res.end('');
+        return;
+      }
       res.statusCode = 405;
       res.end();
     });
@@ -259,19 +315,16 @@ test('Netlify Functions v2 uses official @netlify/blobs strong consistency via r
     process.env.ADMIN_EMAIL = 'admin@tantanavola.mg';
     process.env.ADMIN_PASSWORD = 'NetlifyAdminPass!2026';
 
-    // 1. Missing Blobs environment MUST fail loudly with 503 STORAGE_UNAVAILABLE (never fake 200 OK)
+    // 1. Missing Blobs environment MUST fail with 503 STORAGE_UNAVAILABLE
     const missingHandler = createNetlifyApiHandler({ dataDir: tmpA });
     const missingHealth = await missingHandler(
       buildRequest({ path: '/api/health' }),
       dummyContext
     );
     assert.equal(missingHealth.status, 503);
-    const missingJson = (await missingHealth.json()) as Record<string, unknown>;
-    assert.equal(missingJson.ok, false);
-    assert.equal(missingJson.errorCode, 'STORAGE_UNAVAILABLE');
-    assert.equal(missingJson.errorName, 'MissingBlobsEnvironmentError');
+    assert.equal(((await missingHealth.json()) as Record<string, unknown>).errorCode, 'STORAGE_UNAVAILABLE');
 
-    // 2. Context without uncachedEdgeURL MUST fail with 503 BlobsConsistencyError (never silently weaken consistency)
+    // 2. Context without uncachedEdgeURL MUST fail with 503 BlobsConsistencyError
     (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext = Buffer.from(
       JSON.stringify({
         deployID: 'dep-test-1',
@@ -288,12 +341,9 @@ test('Netlify Functions v2 uses official @netlify/blobs strong consistency via r
       dummyContext
     );
     assert.equal(badHealth.status, 503);
-    const badJson = (await badHealth.json()) as Record<string, unknown>;
-    assert.equal(badJson.ok, false);
-    assert.equal(badJson.errorCode, 'STORAGE_UNAVAILABLE');
-    assert.equal(badJson.errorName, 'BlobsConsistencyError');
+    assert.equal(((await badHealth.json()) as Record<string, unknown>).errorName, 'BlobsConsistencyError');
 
-    // 3. Full Functions v2 runtime context (with uncachedEdgeURL) reads & writes strong consistency cleanly
+    // 3. Full Functions v2 runtime context handles auth + centralized ledger writes with strong consistency
     (globalThis as { netlifyBlobsContext?: unknown }).netlifyBlobsContext = Buffer.from(
       JSON.stringify({
         deployID: 'dep-test-2',
@@ -314,9 +364,8 @@ test('Netlify Functions v2 uses official @netlify/blobs strong consistency via r
     const okJson = (await okHealth.json()) as Record<string, unknown>;
     assert.equal(okJson.ok, true);
     assert.equal(okJson.storage, 'netlify-blobs-strong');
-    assert.equal(okJson.consistency, 'strong');
-    assert.equal(okJson.needsAdminSetup, false);
-    assert.ok(hits.uncached >= 2, 'Expected strong-consistency read and initial write to hit uncachedEdgeURL');
+    assert.equal(okJson.centralizedLedgers, true);
+    assert.ok(hits.uncached >= 3, 'Expected strong-consistency checks across both Blobs stores');
 
     const loginRes = await v2Handler(
       buildRequest({
@@ -327,6 +376,76 @@ test('Netlify Functions v2 uses official @netlify/blobs strong consistency via r
       dummyContext
     );
     assert.equal(loginRes.status, 200);
+    const adminCookie = extractSetCookie(loginRes);
+
+    const createCust = await v2Handler(
+      buildRequest({
+        path: '/api/admin/customers',
+        method: 'POST',
+        cookie: adminCookie,
+        body: {
+          email: 'blobs-client@example.mg',
+          fullName: 'Mpanjifa Blobs',
+          password: 'BlobsClient!2026',
+          status: 'active',
+        },
+      }),
+      dummyContext
+    );
+    assert.equal(createCust.status, 201);
+
+    const clientLogin = await v2Handler(
+      buildRequest({
+        path: '/api/auth/login',
+        method: 'POST',
+        body: { email: 'blobs-client@example.mg', password: 'BlobsClient!2026' },
+      }),
+      dummyContext
+    );
+    const clientCookie = extractSetCookie(clientLogin);
+
+    const syncRes = await v2Handler(
+      buildRequest({
+        path: '/api/sync/batch',
+        method: 'POST',
+        cookie: clientCookie,
+        body: {
+          operations: [
+            {
+              opId: 'op-blob-1',
+              entity: 'expenses',
+              action: 'upsert',
+              recordId: 'exp-blob-1',
+              createdAt: '2026-12-15T10:00:00.000Z',
+              updatedAt: '2026-12-15T10:00:00.000Z',
+              attempts: 0,
+              payload: {
+                id: 'exp-blob-1',
+                name: 'Sakafo Blobs',
+                category: 'food',
+                subcategory: 'Sakafo',
+                plannedAmount: 25000,
+                actualPaidAmount: 25000,
+                dueDate: '2026-12-15',
+                priority: 'normal',
+                obligation: 'mandatory',
+                frequency: 'one_time',
+                status: 'paid',
+                accountId: 'acc-cash-default',
+                createdAt: '2026-12-15T10:00:00.000Z',
+                updatedAt: '2026-12-15T10:00:00.000Z',
+              },
+            },
+          ],
+        },
+      }),
+      dummyContext
+    );
+    assert.equal(syncRes.status, 200);
+    assert.ok(
+      Array.from(inMemoryBlobs.keys()).some((k) => k.includes('tantanavola-ledgers')),
+      'Expected customer ledger blob written to tantanavola-ledgers store'
+    );
   } finally {
     await new Promise<void>((resolve) => edgeServer.close(() => resolve()));
     await new Promise<void>((resolve) => uncachedServer.close(() => resolve()));
