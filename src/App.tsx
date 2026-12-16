@@ -96,6 +96,7 @@ import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { AdminView } from './components/AdminView';
 import { AuthGate } from './components/AuthGate';
+import { LandingPage } from './components/LandingPage';
 import { ForcedPasswordChangeGate } from './components/ForcedPasswordChangeGate';
 import { PinGate } from './components/PinGate';
 import {
@@ -104,6 +105,17 @@ import {
   PWAUpdateBanner,
   SyncStatusBadge,
 } from './components/PWAControls';
+
+type UnauthenticatedView = 'landing' | 'login' | 'register';
+
+function readUnauthenticatedViewFromUrl(): UnauthenticatedView {
+  if (typeof window === 'undefined') return 'landing';
+  const params = new URLSearchParams(window.location.search);
+  const view = params.get('view');
+  if (view === 'login') return 'login';
+  if (view === 'register') return 'register';
+  return 'landing';
+}
 
 const NAV_ITEMS: { id: AppSection; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'dashboard', label: 'Fandraisana', icon: Home },
@@ -123,6 +135,36 @@ export default function App() {
   const [needsAdminSetup, setNeedsAdminSetup] = useState(false);
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [initialResetToken, setInitialResetToken] = useState('');
+  const [unauthView, setUnauthView] = useState<UnauthenticatedView>(
+    readUnauthenticatedViewFromUrl
+  );
+
+  const navigateUnauthView = useCallback((nextView: UnauthenticatedView, replace = false) => {
+    setUnauthView(nextView);
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (nextView === 'landing') {
+      params.delete('view');
+    } else {
+      params.set('view', nextView);
+    }
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    if (replace) {
+      window.history.replaceState({}, '', nextUrl);
+    } else {
+      window.history.pushState({}, '', nextUrl);
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setUnauthView(readUnauthenticatedViewFromUrl());
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const [section, setSection] = useState<AppSection>('dashboard');
   const [period, setPeriod] = useState<OverviewPeriod>('monthly');
@@ -204,6 +246,16 @@ export default function App() {
     setPendingOps(ops);
     setSyncError(null);
     setSessionNotice(null);
+    setUnauthView('landing');
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('view')) {
+        params.delete('view');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    }
     setSection('dashboard');
     setUnlocked(!mergedCfg.pinEnabled);
 
@@ -1242,6 +1294,7 @@ export default function App() {
   const handleLogout = async () => {
     await logoutSession();
     await terminateSession();
+    navigateUnauthView('landing', true);
   };
 
   const handleResetEmptyData = async () => {
@@ -1328,21 +1381,38 @@ export default function App() {
   }
 
   if (!authUser || authUser.status !== 'active') {
+    const showAuthDirectly =
+      Boolean(initialResetToken) || Boolean(sessionNotice) || unauthView !== 'landing';
+    const resolvedAuthMode: 'login' | 'register' =
+      unauthView === 'register' ? 'register' : 'login';
+
     return (
       <>
-        <AuthGate
-          isOnline={isOnline}
-          needsAdminSetup={needsAdminSetup}
-          initialResetToken={initialResetToken}
-          sessionNotice={sessionNotice}
-          onAuthenticated={async (user) => {
-            await activateAuthenticatedUser(user);
-          }}
-          onAdminBootstrapped={async (user) => {
-            setNeedsAdminSetup(false);
-            await activateAuthenticatedUser(user);
-          }}
-        />
+        {showAuthDirectly ? (
+          <AuthGate
+            isOnline={isOnline}
+            needsAdminSetup={needsAdminSetup}
+            initialResetToken={initialResetToken}
+            initialMode={resolvedAuthMode}
+            sessionNotice={sessionNotice}
+            onBackToLanding={() => {
+              setSessionNotice(null);
+              navigateUnauthView('landing');
+            }}
+            onAuthenticated={async (user) => {
+              await activateAuthenticatedUser(user);
+            }}
+            onAdminBootstrapped={async (user) => {
+              setNeedsAdminSetup(false);
+              await activateAuthenticatedUser(user);
+            }}
+          />
+        ) : (
+          <LandingPage
+            onGoRegister={() => navigateUnauthView('register')}
+            onGoLogin={() => navigateUnauthView('login')}
+          />
+        )}
         <OfflineIndicator />
         <PWAUpdateBanner />
       </>

@@ -22,7 +22,9 @@ interface AuthGateProps {
   isOnline: boolean;
   needsAdminSetup: boolean;
   initialResetToken?: string;
+  initialMode?: 'login' | 'register';
   sessionNotice?: string | null;
+  onBackToLanding?: () => void;
   onAuthenticated: (user: AuthenticatedUser) => Promise<void>;
   onAdminBootstrapped: (user: AuthenticatedUser) => Promise<void>;
 }
@@ -33,12 +35,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   isOnline,
   needsAdminSetup,
   initialResetToken,
+  initialMode = 'login',
   sessionNotice,
+  onBackToLanding,
   onAuthenticated,
   onAdminBootstrapped,
 }) => {
   const [mode, setMode] = useState<AuthScreenMode>(
-    initialResetToken ? 'reset' : 'login'
+    initialResetToken ? 'reset' : initialMode
   );
   const [email, setEmail] = useState('');
   const [fullName, setFullName] = useState('');
@@ -64,6 +68,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
       setMode('reset');
     }
   }, [initialResetToken]);
+
+  useEffect(() => {
+    if (!initialResetToken) {
+      setMode((prev) =>
+        prev === 'login' || prev === 'register' ? initialMode : prev
+      );
+    }
+  }, [initialMode, initialResetToken]);
 
   const switchMode = (next: AuthScreenMode) => {
     setMode(next);
@@ -250,6 +262,18 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   return (
     <div className="min-h-screen w-full max-w-full bg-slate-50 flex flex-col justify-center px-3 py-6 sm:px-6 sm:py-12">
       <div className="mx-auto w-full max-w-md min-w-0">
+        {onBackToLanding && (
+          <div className="mb-3">
+            <button
+              type="button"
+              onClick={onBackToLanding}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 transition-colors hover:bg-slate-200/60 hover:text-slate-900"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+              <span>Hiverina any amin’ny fandraisana</span>
+            </button>
+          </div>
+        )}
         <div className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-8 shadow-sm space-y-5">
           {/* Header */}
           <div className="flex items-center gap-3 min-w-0">
