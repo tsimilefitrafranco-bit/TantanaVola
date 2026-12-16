@@ -357,7 +357,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={onGoRegister}
                   className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm sm:text-base font-semibold text-white shadow-sm transition-all hover:bg-teal-800 active:scale-[0.99] whitespace-nowrap"
                 >
-                  <span>Hividy / Hangataka kaonty (25 000 Ar)</span>
+                  <span className="mx-auto text-center">Hividy / Hangataka kaonty (25 000 Ar)</span>
                   <ArrowRight className="h-4 w-4 shrink-0" />
                 </button>
 
