@@ -250,6 +250,7 @@ export interface ReceivableRecord {
   updatedAt: string;
 }
 
+/** @deprecated Legacy model migrated automatically into ExpenseRecord. */
 export type OrdinaryExpenseCategory =
   | 'rent'
   | 'electricity'
@@ -258,8 +259,10 @@ export type OrdinaryExpenseCategory =
   | 'school'
   | 'other';
 
+/** @deprecated Legacy model migrated automatically into ExpenseRecord. */
 export type OrdinaryExpenseStatus = 'unpaid' | 'collected' | 'paid';
 
+/** @deprecated Legacy model migrated automatically into ExpenseRecord. */
 export interface OrdinaryReceivableRecord {
   id: string;
   title: string;
@@ -267,6 +270,30 @@ export interface OrdinaryReceivableRecord {
   amount: number;
   dueDate: string;
   status: OrdinaryExpenseStatus;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type OtherReceivableSource =
+  | 'salary'
+  | 'business'
+  | 'service'
+  | 'bonus'
+  | 'sales'
+  | 'other';
+
+export type OtherReceivableStatus = 'pending' | 'partial' | 'received' | 'overdue';
+
+export interface OtherReceivableRecord {
+  id: string;
+  title: string;
+  source: OtherReceivableSource;
+  payer: string;
+  expectedAmount: number;
+  receivedAmount: number;
+  expectedDate: string;
+  status: OtherReceivableStatus;
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -288,7 +315,7 @@ export interface DebtRecord {
 
 export interface RepaymentRecord {
   id: string;
-  targetType: 'receivable' | 'debt';
+  targetType: 'receivable' | 'debt' | 'other_receivable';
   targetId: string;
   amount: number;
   date: string;
@@ -368,6 +395,7 @@ export interface HistoryEvent {
     | 'income'
     | 'expense'
     | 'receivable_repayment'
+    | 'other_receivable_receipt'
     | 'debt_repayment'
     | 'savings_deposit'
     | 'savings_withdraw'
@@ -411,6 +439,7 @@ export type SyncEntity =
   | 'incomes'
   | 'expenses'
   | 'receivables'
+  | 'otherReceivables'
   | 'ordinaryReceivables'
   | 'debts'
   | 'repayments'
@@ -462,6 +491,8 @@ export interface LedgerData {
   incomes: IncomeRecord[];
   expenses: ExpenseRecord[];
   receivables: ReceivableRecord[];
+  otherReceivables?: OtherReceivableRecord[];
+  /** @deprecated Migrated automatically into expenses. */
   ordinaryReceivables?: OrdinaryReceivableRecord[];
   debts: DebtRecord[];
   repayments: RepaymentRecord[];

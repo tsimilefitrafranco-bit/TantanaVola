@@ -1,27 +1,62 @@
 import type {
-  OrdinaryExpenseCategory,
-  OrdinaryExpenseStatus,
-  OrdinaryReceivableRecord,
+  IncomeSource,
+  OtherReceivableRecord,
+  OtherReceivableSource,
+  OtherReceivableStatus,
   ReceivableRecord,
   RepaymentRecord,
 } from '../types/finance';
 import { diffDays, resolveDebtStatus, roundMoney } from './finance';
 import { todayIsoDate } from './malagasy';
+export { migrateOrdinaryReceivablesToExpenses } from './legacyMigration';
 
-export const ORDINARY_EXPENSE_CATEGORY_LABELS: Record<OrdinaryExpenseCategory, string> = {
-  rent: 'Hofan-trano',
-  electricity: 'Jiro',
-  water: 'Rano',
-  internet: 'Internet',
-  school: 'Écolage',
-  other: 'Fandaniana hafa',
+export const OTHER_RECEIVABLE_SOURCE_LABELS: Record<OtherReceivableSource, string> = {
+  salary: 'Karama',
+  business: 'Fandraharahana',
+  service: 'Tolotra / Asa',
+  bonus: 'Tambiny / Prime',
+  sales: 'Varotra',
+  other: 'Fidiram-bola hafa',
 };
 
-export const ORDINARY_EXPENSE_STATUS_LABELS: Record<OrdinaryExpenseStatus, string> = {
-  unpaid: 'Mbola tsy voaomana',
-  collected: 'Efa voaray / voaomana',
-  paid: 'Efa naloa',
+export const OTHER_RECEIVABLE_STATUS_LABELS: Record<OtherReceivableStatus, string> = {
+  pending: 'Mbola tsy voaray',
+  partial: 'Voaray ampahany',
+  received: 'Voaray tanteraka',
+  overdue: 'Tara fe-potoana',
 };
+
+export function mapOtherReceivableSourceToIncomeSource(
+  source: OtherReceivableSource
+): IncomeSource {
+  switch (source) {
+    case 'salary':
+      return 'salary';
+    case 'business':
+      return 'business';
+    case 'sales':
+      return 'sales';
+    case 'service':
+      return 'freelance';
+    case 'bonus':
+      return 'side_activity';
+    default:
+      return 'other';
+  }
+}
+
+export function resolveOtherReceivableStatus(
+  expectedAmount: number,
+  receivedAmount: number,
+  expectedDate: string,
+  referenceDate: string = todayIsoDate()
+): OtherReceivableStatus {
+  const remaining = roundMoney(expectedAmount - receivedAmount);
+  if (remaining <= 0) return 'received';
+  if (expectedDate && diffDays(referenceDate, expectedDate) < 0) return 'overdue';
+  if (receivedAmount > 0) return 'partial';
+  return 'pending';
+}
 
 export interface EnrichedReceivableItem extends ReceivableRecord {
   remaining: number;
@@ -72,43 +107,56 @@ export function calculateDebtReceivablesSummary(
   };
 }
 
-export interface EnrichedOrdinaryExpenseItem extends OrdinaryReceivableRecord {
-  isOverdue: boolean;
+export interface EnrichedOtherReceivableItem extends OtherReceivableRecord {
+  remaining: number;
+  history: RepaymentRecord[];
 }
 
-export function calculateOrdinaryExpensesSummary(
-  ordinaryReceivables: OrdinaryReceivableRecord[] = [],
+export function calculateOtherReceivablesSummary(
+  otherReceivables: OtherReceivableRecord[] = [],
+  repayments: RepaymentRecord[] = [],
   referenceDate: string = todayIsoDate()
 ) {
-  let totalToPrepare = 0;
-  let totalCompleted = 0;
+  let totalExpected = 0;
+  let totalReceived = 0;
+  let totalRemaining = 0;
   let overdueCount = 0;
   let activeCount = 0;
 
-  const items: EnrichedOrdinaryExpenseItem[] = ordinaryReceivables.map((item) => {
-    const amt = Math.max(0, roundMoney(item.amount));
-    const isOverdue =
-      item.status === 'unpaid' &&
-      Boolean(item.dueDate) &&
-      diffDays(referenceDate, item.dueDate) < 0;
+  const items: EnrichedOtherReceivableItem[] = otherReceivables.map((item) => {
+    const expected = Math.max(0, roundMoney(item.expectedAmount));
+    const received = Math.min(expected, Math.max(0, roundMoney(item.receivedAmount)));
+    const remaining = Math.max(0, roundMoney(expected - received));
+    const status = resolveOtherReceivableStatus(
+      expected,
+      received,
+      item.expectedDate,
+      referenceDate
+    );
+    const history = repayments
+      .filter((rep) => rep.targetType === 'other_receivable' && rep.targetId === item.id)
+      .sort((a, b) => b.date.localeCompare(a.date));
 
-    if (item.status === 'unpaid') {
-      totalToPrepare = roundMoney(totalToPrepare + amt);
-      activeCount++;
-      if (isOverdue) overdueCount++;
-    } else {
-      totalCompleted = roundMoney(totalCompleted + amt);
-    }
+    totalExpected = roundMoney(totalExpected + expected);
+    totalReceived = roundMoney(totalReceived + received);
+    totalRemaining = roundMoney(totalRemaining + remaining);
+    if (remaining > 0) activeCount++;
+    if (status === 'overdue') overdueCount++;
 
     return {
       ...item,
-      isOverdue,
+      expectedAmount: expected,
+      receivedAmount: received,
+      remaining,
+      status,
+      history,
     };
   });
 
   return {
-    totalToPrepare,
-    totalCompleted,
+    totalExpected,
+    totalReceived,
+    totalRemaining,
     overdueCount,
     activeCount,
     items,

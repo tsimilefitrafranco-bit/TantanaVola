@@ -6,12 +6,14 @@ import type {
   UserProfile,
 } from '../types/finance';
 import { generateUuid } from './security';
+import { migrateOrdinaryReceivablesToExpenses } from './legacyMigration';
 
 const ARRAY_ENTITIES = [
   'accounts',
   'incomes',
   'expenses',
   'receivables',
+  'otherReceivables',
   'ordinaryReceivables',
   'debts',
   'repayments',
@@ -45,6 +47,7 @@ function cloneLedger(ledger: LedgerData): LedgerData {
     incomes: [...ledger.incomes],
     expenses: [...ledger.expenses],
     receivables: [...ledger.receivables],
+    otherReceivables: [...(ledger.otherReceivables ?? [])],
     ordinaryReceivables: [...(ledger.ordinaryReceivables ?? [])],
     debts: [...ledger.debts],
     repayments: [...ledger.repayments],
@@ -219,9 +222,10 @@ export function applyOperationsToLedger(
 
   next.tombstones = tombstones;
   next.lastUpdatedAt = new Date().toISOString();
+  const migratedNext = migrateOrdinaryReceivablesToExpenses(next).migrated;
 
   return {
-    nextLedger: next,
+    nextLedger: migratedNext,
     appliedOpIds,
     skippedOpIds,
     nextProcessedOpIds: Array.from(processedSet).slice(-1000),
@@ -295,5 +299,5 @@ export function mergeLedgers(
     return applyOperationsToLedger(merged, remainingPendingOps, []).nextLedger;
   }
 
-  return merged;
+  return migrateOrdinaryReceivablesToExpenses(merged).migrated;
 }

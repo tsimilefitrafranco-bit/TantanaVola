@@ -7,12 +7,14 @@ import type {
   ThreeMonthPlanState,
   UserProfile,
 } from '../src/types/finance.ts';
+import { migrateOrdinaryReceivablesToExpenses } from '../src/lib/legacyMigration.ts';
 
 const ARRAY_ENTITIES = [
   'accounts',
   'incomes',
   'expenses',
   'receivables',
+  'otherReceivables',
   'ordinaryReceivables',
   'debts',
   'repayments',
@@ -101,7 +103,7 @@ function createServerEmptyLedger(fullName = 'Mpandrindra vola'): LedgerData {
     incomes: [],
     expenses: [],
     receivables: [],
-    ordinaryReceivables: [],
+    otherReceivables: [],
     debts: [],
     repayments: [],
     savingsGoals: [],
@@ -146,7 +148,7 @@ export function normalizeServerLedger(
     }
   }
 
-  return {
+  const normalized: LedgerData = {
     profile: {
       ...base.profile,
       ...(raw.profile && typeof raw.profile === 'object' ? raw.profile : {}),
@@ -156,6 +158,7 @@ export function normalizeServerLedger(
     incomes: Array.isArray(raw.incomes) ? raw.incomes : [],
     expenses: Array.isArray(raw.expenses) ? raw.expenses : [],
     receivables: Array.isArray(raw.receivables) ? raw.receivables : [],
+    otherReceivables: Array.isArray(raw.otherReceivables) ? raw.otherReceivables : [],
     ordinaryReceivables: Array.isArray(raw.ordinaryReceivables) ? raw.ordinaryReceivables : [],
     debts: Array.isArray(raw.debts) ? raw.debts : [],
     repayments: Array.isArray(raw.repayments) ? raw.repayments : [],
@@ -184,6 +187,8 @@ export function normalizeServerLedger(
         ? raw.lastUpdatedAt
         : base.lastUpdatedAt,
   };
+
+  return migrateOrdinaryReceivablesToExpenses(normalized).migrated;
 }
 
 function isArrayEntity(entity: string): entity is ArrayEntityKey {
@@ -203,6 +208,7 @@ function cloneLedger(ledger: LedgerData): LedgerData {
     incomes: [...ledger.incomes],
     expenses: [...ledger.expenses],
     receivables: [...ledger.receivables],
+    otherReceivables: [...(ledger.otherReceivables ?? [])],
     ordinaryReceivables: [...(ledger.ordinaryReceivables ?? [])],
     debts: [...ledger.debts],
     repayments: [...ledger.repayments],
@@ -328,9 +334,10 @@ export function applySyncOperationsOnServer(
 
   next.tombstones = tombstones;
   next.lastUpdatedAt = new Date().toISOString();
+  const migratedNext = migrateOrdinaryReceivablesToExpenses(next).migrated;
 
   return {
-    nextLedger: next,
+    nextLedger: migratedNext,
     appliedOpIds,
     skippedOpIds,
     nextProcessedOpIds: Array.from(processedSet).slice(-1000),

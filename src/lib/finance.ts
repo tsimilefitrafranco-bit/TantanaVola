@@ -171,6 +171,12 @@ export function calculateDashboardSummary(
     totalReceivablesOutstanding = roundMoney(totalReceivablesOutstanding + rem);
   }
 
+  let totalOtherReceivablesRemaining = 0;
+  for (const other of ledger.otherReceivables ?? []) {
+    const rem = Math.max(0, roundMoney(other.expectedAmount - other.receivedAmount));
+    totalOtherReceivablesRemaining = roundMoney(totalOtherReceivablesRemaining + rem);
+  }
+
   let totalDebtsOutstanding = 0;
   let immediateDebtsDue = 0;
   for (const debt of ledger.debts) {
@@ -219,7 +225,9 @@ export function calculateDashboardSummary(
   return {
     totalInitialBalance,
     totalIncomeReceived,
-    totalIncomeExpected: roundMoney(totalIncomeExpected + totalReceivablesOutstanding),
+    totalIncomeExpected: roundMoney(
+      totalIncomeExpected + totalReceivablesOutstanding + totalOtherReceivablesRemaining
+    ),
     totalExpensesPaid,
     totalUpcomingExpenses,
     totalReceivablesOutstanding,
@@ -410,6 +418,37 @@ export function computeReminders(
           severity: 'info',
           read: readSet.has(id),
           relatedId: rec.id,
+        });
+      }
+    }
+
+    for (const other of ledger.otherReceivables ?? []) {
+      const remaining = roundMoney(other.expectedAmount - other.receivedAmount);
+      if (remaining <= 0) continue;
+      const days = diffDays(referenceDate, other.expectedDate);
+      if (days < 0) {
+        const id = `other-rec-overdue-${other.id}`;
+        items.push({
+          id,
+          kind: 'receivable',
+          title: `Vola raisina tsotra tara: ${other.title}`,
+          message: `Tokony ho voaray avy amin’ny ${other.payer} tamin’ny ${formatDateMg(other.expectedDate)} (${formatAriary(remaining)}).`,
+          dueDate: other.expectedDate,
+          severity: 'warning',
+          read: readSet.has(id),
+          relatedId: other.id,
+        });
+      } else if (days <= leadDays) {
+        const id = `other-rec-due-${other.id}`;
+        items.push({
+          id,
+          kind: 'receivable',
+          title: `Vola raisina tsotra andrasana: ${other.title}`,
+          message: `Avy amin’ny ${other.payer} amin’ny ${formatDateMg(other.expectedDate)} (${formatAriary(remaining)}).`,
+          dueDate: other.expectedDate,
+          severity: 'info',
+          read: readSet.has(id),
+          relatedId: other.id,
         });
       }
     }
@@ -627,21 +666,37 @@ export function buildHistoryEvents(ledger: LedgerData): HistoryEvent[] {
   }
 
   for (const rep of ledger.repayments) {
-    events.push({
-      id: `hist-rep-${rep.id}`,
-      timestamp: rep.createdAt,
-      date: rep.date,
-      kind: rep.targetType === 'receivable' ? 'receivable_repayment' : 'debt_repayment',
-      title:
-        rep.targetType === 'receivable'
-          ? 'Famerenana vola noraisina'
-          : 'Famerenana trosa naloa',
-      amount: rep.amount,
-      accountId: rep.accountId,
-      categoryLabel: 'Famerenana trosa',
-      statusLabel: 'Vita',
-      refId: rep.id,
-    });
+    if (rep.targetType === 'other_receivable') {
+      const target = (ledger.otherReceivables ?? []).find((o) => o.id === rep.targetId);
+      events.push({
+        id: `hist-rep-${rep.id}`,
+        timestamp: rep.createdAt,
+        date: rep.date,
+        kind: 'other_receivable_receipt',
+        title: target ? `Vola voaray: ${target.title}` : 'Vola raisina tsotra voaray',
+        amount: rep.amount,
+        accountId: rep.accountId,
+        categoryLabel: 'Vola raisina tsotra',
+        statusLabel: 'Voaray',
+        refId: rep.id,
+      });
+    } else {
+      events.push({
+        id: `hist-rep-${rep.id}`,
+        timestamp: rep.createdAt,
+        date: rep.date,
+        kind: rep.targetType === 'receivable' ? 'receivable_repayment' : 'debt_repayment',
+        title:
+          rep.targetType === 'receivable'
+            ? 'Famerenana vola noraisina'
+            : 'Famerenana trosa naloa',
+        amount: rep.amount,
+        accountId: rep.accountId,
+        categoryLabel: 'Famerenana trosa',
+        statusLabel: 'Vita',
+        refId: rep.id,
+      });
+    }
   }
 
   for (const st of ledger.savingsTransactions) {

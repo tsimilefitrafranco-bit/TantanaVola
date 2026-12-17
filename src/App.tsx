@@ -28,7 +28,7 @@ import type {
   IncomeRecord,
   LedgerData,
   NotificationSettings,
-  OrdinaryReceivableRecord,
+  OtherReceivableRecord,
   OverviewPeriod,
   ReceivableRecord,
   RepaymentRecord,
@@ -58,6 +58,11 @@ import {
   verifyPinHash,
 } from './lib/security';
 import { createEmptyLedger, stripLegacyDemoRecords } from './lib/seed';
+import { migrateOrdinaryReceivablesToExpenses } from './lib/legacyMigration';
+import {
+  mapOtherReceivableSourceToIncomeSource,
+  resolveOtherReceivableStatus,
+} from './lib/receivablesHelpers';
 import {
   clearOfflineAuthSession,
   enqueueSyncOperations,
@@ -279,6 +284,7 @@ export default function App() {
             loadedLedger.incomes.length > 0 ||
             loadedLedger.expenses.length > 0 ||
             loadedLedger.receivables.length > 0 ||
+            (loadedLedger.otherReceivables?.length ?? 0) > 0 ||
             loadedLedger.debts.length > 0 ||
             loadedLedger.repayments.length > 0 ||
             loadedLedger.savingsGoals.length > 0 ||
@@ -873,34 +879,124 @@ export default function App() {
     showToast('Voarakitra ny famerenana vola.');
   };
 
-  const handleSaveOrdinaryReceivable = (item: OrdinaryReceivableRecord) => {
+  const handleSaveOtherReceivable = (item: OtherReceivableRecord) => {
     commitLedgerMutation(
       (prev) => {
-        const list = prev.ordinaryReceivables ?? [];
+        const list = prev.otherReceivables ?? [];
         const exists = list.some((o) => o.id === item.id);
         return {
           ...prev,
-          ordinaryReceivables: exists
+          otherReceivables: exists
             ? list.map((o) => (o.id === item.id ? item : o))
             : [item, ...list],
         };
       },
-      [buildSyncOp('ordinaryReceivables', 'upsert', item.id, item)]
+      [buildSyncOp('otherReceivables', 'upsert', item.id, item)]
     );
-    showToast('Voatahiry ny fandaniana tsotra.');
+    showToast('Voatahiry ny vola raisina tsotra.');
   };
 
-  const handleDeleteOrdinaryReceivable = (id: string) => {
+  const handleDeleteOtherReceivable = (id: string) => {
     const nowIso = new Date().toISOString();
     commitLedgerMutation(
       (prev) => ({
         ...prev,
-        ordinaryReceivables: (prev.ordinaryReceivables ?? []).filter((o) => o.id !== id),
-        tombstones: { ...(prev.tombstones ?? {}), [`ordinaryReceivables:${id}`]: nowIso },
+        otherReceivables: (prev.otherReceivables ?? []).filter((o) => o.id !== id),
+        tombstones: { ...(prev.tombstones ?? {}), [`otherReceivables:${id}`]: nowIso },
       }),
-      [buildSyncOp('ordinaryReceivables', 'delete', id)]
+      [buildSyncOp('otherReceivables', 'delete', id)]
     );
-    showToast('Voafafa ny fandaniana tsotra.');
+    showToast('Voafafa ny firaketana.');
+  };
+
+  const handleRecordOtherReceivableReceipt = (
+    otherReceivableId: string,
+    amount: number,
+    date: string,
+    accountId: string,
+    creditAsIncome: boolean,
+    notes?: string
+  ) => {
+    const repId = generateUuid();
+    const linkedIncomeId = creditAsIncome ? generateUuid() : null;
+    const nowIso = new Date().toISOString();
+    const repayment: RepaymentRecord = {
+      id: repId,
+      targetType: 'other_receivable',
+      targetId: otherReceivableId,
+      amount,
+      date,
+      accountId,
+      notes,
+      createdAt: nowIso,
+    };
+
+    commitLedgerMutation(
+      (prev) => {
+        const list = prev.otherReceivables ?? [];
+        const target = list.find((o) => o.id === otherReceivableId);
+        if (!target) return prev;
+        const nextReceived = Math.min(
+          target.expectedAmount,
+          roundMoney(target.receivedAmount + amount)
+        );
+        const updatedItem: OtherReceivableRecord = {
+          ...target,
+          receivedAmount: nextReceived,
+          status: resolveOtherReceivableStatus(
+            target.expectedAmount,
+            nextReceived,
+            target.expectedDate
+          ),
+          updatedAt: nowIso,
+        };
+        const nextIncomes = linkedIncomeId
+          ? [
+              {
+                id: linkedIncomeId,
+                title: `${target.title} (${target.payer})`,
+                source: mapOtherReceivableSourceToIncomeSource(target.source),
+                amount,
+                status: 'received' as const,
+                date,
+                accountId,
+                notes: notes || target.notes,
+                linkedRepaymentId: repId,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              },
+              ...prev.incomes,
+            ]
+          : prev.incomes;
+        return {
+          ...prev,
+          otherReceivables: list.map((o) =>
+            o.id === otherReceivableId ? updatedItem : o
+          ),
+          repayments: [repayment, ...prev.repayments],
+          incomes: nextIncomes,
+        };
+      },
+      (next) => {
+        const ops: SyncOperation[] = [
+          buildSyncOp('repayments', 'upsert', repId, repayment),
+        ];
+        const updatedItem = (next.otherReceivables ?? []).find(
+          (o) => o.id === otherReceivableId
+        );
+        if (updatedItem) {
+          ops.push(buildSyncOp('otherReceivables', 'upsert', updatedItem.id, updatedItem));
+        }
+        if (linkedIncomeId) {
+          const linkedInc = next.incomes.find((i) => i.id === linkedIncomeId);
+          if (linkedInc) {
+            ops.push(buildSyncOp('incomes', 'upsert', linkedInc.id, linkedInc));
+          }
+        }
+        return ops;
+      }
+    );
+    showToast('Voarakitra ny fandraisana vola.');
   };
 
   // Expenses & Debts Handlers
@@ -1360,6 +1456,7 @@ export default function App() {
         incomes: Array.isArray(raw.incomes) ? raw.incomes : [],
         expenses: Array.isArray(raw.expenses) ? raw.expenses : [],
         receivables: Array.isArray(raw.receivables) ? raw.receivables : [],
+        otherReceivables: Array.isArray(raw.otherReceivables) ? raw.otherReceivables : [],
         ordinaryReceivables: Array.isArray(raw.ordinaryReceivables)
           ? raw.ordinaryReceivables
           : [],
@@ -1383,9 +1480,10 @@ export default function App() {
         lastUpdatedAt: new Date().toISOString(),
       };
       const { cleaned } = stripLegacyDemoRecords(normalized);
-      ledgerRef.current = cleaned;
-      void saveCustomerLedger(activeConfig.customerId, cleaned);
-      setLedger(cleaned);
+      const { migrated } = migrateOrdinaryReceivablesToExpenses(cleaned);
+      ledgerRef.current = migrated;
+      void saveCustomerLedger(activeConfig.customerId, migrated);
+      setLedger(migrated);
       return { ok: true, msg: 'Voaverina soa aman-tsara ny tahiry avy amin’ny rakitra.' };
     } catch {
       return { ok: false, msg: 'Tsy afaka namaky ny rakitra tahiry.' };
@@ -1696,14 +1794,15 @@ export default function App() {
           {section === 'receivables' && (
             <ReceivablesView
               receivables={ledger.receivables}
-              ordinaryReceivables={ledger.ordinaryReceivables ?? []}
+              otherReceivables={ledger.otherReceivables ?? []}
               repayments={ledger.repayments}
               accounts={ledger.accounts}
               onSaveReceivable={handleSaveReceivable}
               onDeleteReceivable={handleDeleteReceivable}
               onRecordRepayment={handleRecordReceivableRepayment}
-              onSaveOrdinaryReceivable={handleSaveOrdinaryReceivable}
-              onDeleteOrdinaryReceivable={handleDeleteOrdinaryReceivable}
+              onSaveOtherReceivable={handleSaveOtherReceivable}
+              onDeleteOtherReceivable={handleDeleteOtherReceivable}
+              onRecordOtherReceipt={handleRecordOtherReceivableReceipt}
             />
           )}
 

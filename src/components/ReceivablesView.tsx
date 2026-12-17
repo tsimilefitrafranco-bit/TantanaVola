@@ -1,21 +1,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Banknote,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock,
   Edit3,
+  HandCoins,
   Plus,
-  Receipt,
   Trash2,
-  Users,
 } from 'lucide-react';
 import type {
   Account,
-  OrdinaryExpenseCategory,
-  OrdinaryExpenseStatus,
-  OrdinaryReceivableRecord,
+  OtherReceivableRecord,
+  OtherReceivableSource,
   ReceivableRecord,
   RepaymentRecord,
 } from '../types/finance';
@@ -28,16 +27,17 @@ import {
 import { resolveDebtStatus, roundMoney } from '../lib/finance';
 import {
   calculateDebtReceivablesSummary,
-  calculateOrdinaryExpensesSummary,
-  ORDINARY_EXPENSE_CATEGORY_LABELS,
-  ORDINARY_EXPENSE_STATUS_LABELS,
+  calculateOtherReceivablesSummary,
+  OTHER_RECEIVABLE_SOURCE_LABELS,
+  OTHER_RECEIVABLE_STATUS_LABELS,
+  resolveOtherReceivableStatus,
 } from '../lib/receivablesHelpers';
 import { generateUuid } from '../lib/security';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface ReceivablesViewProps {
   receivables: ReceivableRecord[];
-  ordinaryReceivables?: OrdinaryReceivableRecord[];
+  otherReceivables?: OtherReceivableRecord[];
   repayments: RepaymentRecord[];
   accounts: Account[];
   onSaveReceivable: (rec: ReceivableRecord) => void;
@@ -50,31 +50,40 @@ interface ReceivablesViewProps {
     creditAsIncome: boolean,
     notes?: string
   ) => void;
-  onSaveOrdinaryReceivable?: (item: OrdinaryReceivableRecord) => void;
-  onDeleteOrdinaryReceivable?: (id: string) => void;
+  onSaveOtherReceivable?: (item: OtherReceivableRecord) => void;
+  onDeleteOtherReceivable?: (id: string) => void;
+  onRecordOtherReceipt?: (
+    otherReceivableId: string,
+    amount: number,
+    date: string,
+    accountId: string,
+    creditAsIncome: boolean,
+    notes?: string
+  ) => void;
 }
 
-const ORDINARY_CATEGORY_OPTIONS: OrdinaryExpenseCategory[] = [
-  'rent',
-  'electricity',
-  'water',
-  'internet',
-  'school',
+const OTHER_SOURCE_OPTIONS: OtherReceivableSource[] = [
+  'salary',
+  'business',
+  'service',
+  'bonus',
+  'sales',
   'other',
 ];
 
 export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
   receivables,
-  ordinaryReceivables = [],
+  otherReceivables = [],
   repayments,
   accounts,
   onSaveReceivable,
   onDeleteReceivable,
   onRecordRepayment,
-  onSaveOrdinaryReceivable,
-  onDeleteOrdinaryReceivable,
+  onSaveOtherReceivable,
+  onDeleteOtherReceivable,
+  onRecordOtherReceipt,
 }) => {
-  const [activeTab, setActiveTab] = useState<'debts_owed' | 'ordinary'>('debts_owed');
+  const [activeTab, setActiveTab] = useState<'debts_owed' | 'other'>('debts_owed');
 
   // === TROSA (Money owed to user) ===
   const [filterStatus, setFilterStatus] = useState<'all' | 'open' | 'overdue' | 'paid'>('all');
@@ -88,7 +97,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
   const [expectedDate, setExpectedDate] = useState(todayIsoDate());
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Repayment modal/panel state
+  // Trosa repayment panel state
   const [repayTarget, setRepayTarget] = useState<ReceivableRecord | null>(null);
   const [repayAmount, setRepayAmount] = useState('');
   const [repayDate, setRepayDate] = useState(todayIsoDate());
@@ -97,22 +106,31 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
   const [repayNotes, setRepayNotes] = useState('');
   const [repayError, setRepayError] = useState<string | null>(null);
 
-  // === FANDANIANA TSOTRA (Ordinary upcoming bills / collections) ===
-  const [ordFilterStatus, setOrdFilterStatus] = useState<
-    'all' | 'unpaid' | 'overdue' | 'done'
+  // === VOLA RAISINA TSOTRA (Other expected non-debt income) ===
+  const [otherFilterStatus, setOtherFilterStatus] = useState<
+    'all' | 'open' | 'overdue' | 'received'
   >('all');
-  const [showOrdForm, setShowOrdForm] = useState(false);
-  const [editingOrd, setEditingOrd] = useState<OrdinaryReceivableRecord | null>(null);
-  const [ordCategory, setOrdCategory] = useState<OrdinaryExpenseCategory>('rent');
-  const [ordTitle, setOrdTitle] = useState(ORDINARY_EXPENSE_CATEGORY_LABELS.rent);
-  const [ordAmount, setOrdAmount] = useState('');
-  const [ordDueDate, setOrdDueDate] = useState(todayIsoDate());
-  const [ordStatus, setOrdStatus] = useState<OrdinaryExpenseStatus>('unpaid');
-  const [ordNotes, setOrdNotes] = useState('');
-  const [ordError, setOrdError] = useState<string | null>(null);
+  const [showOtherForm, setShowOtherForm] = useState(false);
+  const [editingOther, setEditingOther] = useState<OtherReceivableRecord | null>(null);
+  const [otherSource, setOtherSource] = useState<OtherReceivableSource>('salary');
+  const [otherTitle, setOtherTitle] = useState('');
+  const [otherPayer, setOtherPayer] = useState('');
+  const [otherExpectedAmount, setOtherExpectedAmount] = useState('');
+  const [otherExpectedDate, setOtherExpectedDate] = useState(todayIsoDate());
+  const [otherNotes, setOtherNotes] = useState('');
+  const [otherError, setOtherError] = useState<string | null>(null);
+
+  // Vola raisina tsotra receipt panel state
+  const [otherReceiptTarget, setOtherReceiptTarget] = useState<OtherReceivableRecord | null>(null);
+  const [otherReceiptAmount, setOtherReceiptAmount] = useState('');
+  const [otherReceiptDate, setOtherReceiptDate] = useState(todayIsoDate());
+  const [otherReceiptAccountId, setOtherReceiptAccountId] = useState(accounts[0]?.id ?? '');
+  const [otherCreditAsIncome, setOtherCreditAsIncome] = useState(true);
+  const [otherReceiptNotes, setOtherReceiptNotes] = useState('');
+  const [otherReceiptError, setOtherReceiptError] = useState<string | null>(null);
 
   const [pendingDelete, setPendingDelete] = useState<{
-    kind: 'receivable' | 'ordinary';
+    kind: 'receivable' | 'other';
     id: string;
     label: string;
   } | null>(null);
@@ -124,9 +142,9 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
     [receivables, repayments, today]
   );
 
-  const ordinarySummary = useMemo(
-    () => calculateOrdinaryExpensesSummary(ordinaryReceivables, today),
-    [ordinaryReceivables, today]
+  const otherSummary = useMemo(
+    () => calculateOtherReceivablesSummary(otherReceivables, repayments, today),
+    [otherReceivables, repayments, today]
   );
 
   const filteredDebts = useMemo(() => {
@@ -138,17 +156,18 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
     });
   }, [debtSummary.items, filterStatus]);
 
-  const filteredOrdinary = useMemo(() => {
-    return ordinarySummary.items
+  const filteredOther = useMemo(() => {
+    return otherSummary.items
       .filter((item) => {
-        if (ordFilterStatus === 'unpaid') return item.status === 'unpaid';
-        if (ordFilterStatus === 'overdue') return item.isOverdue;
-        if (ordFilterStatus === 'done') return item.status !== 'unpaid';
+        if (otherFilterStatus === 'open') return item.remaining > 0;
+        if (otherFilterStatus === 'overdue') return item.status === 'overdue';
+        if (otherFilterStatus === 'received') return item.remaining === 0;
         return true;
       })
-      .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  }, [ordinarySummary.items, ordFilterStatus]);
+      .sort((a, b) => a.expectedDate.localeCompare(b.expectedDate));
+  }, [otherSummary.items, otherFilterStatus]);
 
+  // === Trosa Handlers ===
   const openNewDebt = () => {
     setEditing(null);
     setDebtorName('');
@@ -233,84 +252,98 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
     setRepayNotes('');
   };
 
-  const openNewOrdinary = () => {
-    setEditingOrd(null);
-    setOrdCategory('rent');
-    setOrdTitle(ORDINARY_EXPENSE_CATEGORY_LABELS.rent);
-    setOrdAmount('');
-    setOrdDueDate(todayIsoDate());
-    setOrdStatus('unpaid');
-    setOrdNotes('');
-    setOrdError(null);
-    setShowOrdForm(true);
+  // === Vola raisina tsotra Handlers ===
+  const openNewOther = () => {
+    setEditingOther(null);
+    setOtherSource('salary');
+    setOtherTitle('');
+    setOtherPayer('');
+    setOtherExpectedAmount('');
+    setOtherExpectedDate(todayIsoDate());
+    setOtherNotes('');
+    setOtherError(null);
+    setShowOtherForm(true);
   };
 
-  const openEditOrdinary = (item: OrdinaryReceivableRecord) => {
-    setEditingOrd(item);
-    setOrdCategory(item.category);
-    setOrdTitle(item.title);
-    setOrdAmount(String(item.amount));
-    setOrdDueDate(item.dueDate);
-    setOrdStatus(item.status);
-    setOrdNotes(item.notes || '');
-    setOrdError(null);
-    setShowOrdForm(true);
+  const openEditOther = (item: OtherReceivableRecord) => {
+    setEditingOther(item);
+    setOtherSource(item.source);
+    setOtherTitle(item.title);
+    setOtherPayer(item.payer);
+    setOtherExpectedAmount(String(item.expectedAmount));
+    setOtherExpectedDate(item.expectedDate);
+    setOtherNotes(item.notes || '');
+    setOtherError(null);
+    setShowOtherForm(true);
   };
 
-  const handleCategoryChange = (nextCat: OrdinaryExpenseCategory) => {
-    const prevPresetLabel = ORDINARY_EXPENSE_CATEGORY_LABELS[ordCategory];
-    setOrdCategory(nextCat);
-    if (!ordTitle.trim() || ordTitle.trim() === prevPresetLabel) {
-      setOrdTitle(
-        nextCat === 'other' ? '' : ORDINARY_EXPENSE_CATEGORY_LABELS[nextCat]
-      );
-    }
-  };
-
-  const handleSaveOrdinary = (e: React.FormEvent) => {
+  const handleSaveOther = (e: React.FormEvent) => {
     e.preventDefault();
-    const amt = Number(ordAmount);
-    const cleanTitle =
-      ordTitle.trim() ||
-      (ordCategory !== 'other' ? ORDINARY_EXPENSE_CATEGORY_LABELS[ordCategory] : '');
-
-    if (!cleanTitle) {
-      setOrdError('Soraty ny anaran’ny fandaniana na safidio ny sokajy.');
+    const amt = Number(otherExpectedAmount);
+    if (!otherTitle.trim()) {
+      setOtherError('Soraty ny anarana na famaritana ny vola andrasana.');
+      return;
+    }
+    if (!otherPayer.trim()) {
+      setOtherError('Soraty ny anaran’ny olona na orinasa handoa ny vola.');
       return;
     }
     if (!Number.isFinite(amt) || amt <= 0) {
-      setOrdError('Tsy maintsy mihoatra ny aotra ny vola homanina.');
+      setOtherError('Tsy maintsy mihoatra ny aotra ny vola andrasana.');
       return;
     }
-    if (!ordDueDate) {
-      setOrdError('Safidio ny daty farany na daty fandoavana.');
+    if (!otherExpectedDate) {
+      setOtherError('Safidio ny daty andrasana fandraisana.');
       return;
     }
 
     const nowIso = new Date().toISOString();
-    onSaveOrdinaryReceivable?.({
-      id: editingOrd?.id || generateUuid(),
-      title: cleanTitle,
-      category: ordCategory,
-      amount: roundMoney(amt),
-      dueDate: ordDueDate,
-      status: ordStatus,
-      notes: ordNotes.trim() || undefined,
-      createdAt: editingOrd?.createdAt || nowIso,
+    const expected = roundMoney(amt);
+    const received = Math.min(expected, editingOther?.receivedAmount ?? 0);
+
+    onSaveOtherReceivable?.({
+      id: editingOther?.id || generateUuid(),
+      title: otherTitle.trim(),
+      source: otherSource,
+      payer: otherPayer.trim(),
+      expectedAmount: expected,
+      receivedAmount: received,
+      expectedDate: otherExpectedDate,
+      status: resolveOtherReceivableStatus(expected, received, otherExpectedDate),
+      notes: otherNotes.trim() || undefined,
+      createdAt: editingOther?.createdAt || nowIso,
       updatedAt: nowIso,
     });
-    setShowOrdForm(false);
+    setShowOtherForm(false);
   };
 
-  const handleUpdateOrdinaryStatus = (
-    item: OrdinaryReceivableRecord,
-    nextStatus: OrdinaryExpenseStatus
-  ) => {
-    onSaveOrdinaryReceivable?.({
-      ...item,
-      status: nextStatus,
-      updatedAt: new Date().toISOString(),
-    });
+  const handleOtherReceiptSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!otherReceiptTarget) return;
+    const amt = Number(otherReceiptAmount);
+    const maxRem = Math.max(
+      0,
+      roundMoney(otherReceiptTarget.expectedAmount - otherReceiptTarget.receivedAmount)
+    );
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setOtherReceiptError('Tsy maintsy mihoatra ny aotra ny vola voaray.');
+      return;
+    }
+    if (amt > maxRem) {
+      setOtherReceiptError(`Mihoatra ny ambiny tokony horaisina (${formatAriary(maxRem)}).`);
+      return;
+    }
+    onRecordOtherReceipt?.(
+      otherReceiptTarget.id,
+      amt,
+      otherReceiptDate,
+      otherReceiptAccountId || accounts[0]?.id || '',
+      otherCreditAsIncome,
+      otherReceiptNotes.trim() || undefined
+    );
+    setOtherReceiptTarget(null);
+    setOtherReceiptAmount('');
+    setOtherReceiptNotes('');
   };
 
   return (
@@ -322,7 +355,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
           <p className="mt-1 tv-page-desc">
             {activeTab === 'debts_owed'
               ? 'Fanaraha-maso ireo olona na fikambanana manan-trosa aminao, famerenana ampahany na manontolo, ary ny tara fandoavana.'
-              : 'Fanaraha-maso ireo fandaniana mahazatra mbola tokony horaisina na homanina (hofan-trano, jiro, rano, internet, écolage...).'}
+              : 'Fanaraha-maso ireo vola hafa andrasana horaisina (karama, fidiram-bola avy amin’ny asa na fandraharahana, tambiny, varotra...).'}
           </p>
         </div>
 
@@ -339,125 +372,152 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
           ) : (
             <button
               type="button"
-              onClick={openNewOrdinary}
+              onClick={openNewOther}
               className="tv-btn-primary w-full sm:w-auto shrink-0"
             >
               <Plus className="h-4 w-4 shrink-0" />
-              <span>Hanampy fandaniana tsotra</span>
+              <span>Hanampy vola raisina tsotra</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Category Navigation Buttons (Clearly separated, icon + count + chevron indicator) */}
-      <div
-        role="tablist"
-        aria-label="Sokajy vola horaisina"
-        className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'debts_owed'}
-          onClick={() => setActiveTab('debts_owed')}
-          className={`group flex min-h-[60px] w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 ${
-            activeTab === 'debts_owed'
-              ? 'border-teal-700 ring-1 ring-teal-700 bg-teal-50/70 text-slate-900 shadow-xs'
-              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/80'
-          }`}
+      {/* Category Navigation Panels (Two large, unmistakable clickable buttons) */}
+      <div className="space-y-2.5">
+        <p className="text-xs font-semibold text-slate-600">
+          Sokajy roa azo sokafana — tsindrio ny iray:
+        </p>
+        <div
+          role="tablist"
+          aria-label="Sokajy vola horaisina"
+          className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-5"
         >
-          <span className="flex min-w-0 items-center gap-3">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'debts_owed'}
+            onClick={() => setActiveTab('debts_owed')}
+            className={`group flex min-h-[78px] sm:min-h-[84px] w-full items-center justify-between gap-3.5 rounded-2xl border-2 px-4 py-3.5 sm:px-5 sm:py-4 text-left transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 ${
+              activeTab === 'debts_owed'
+                ? 'border-teal-800 bg-teal-700 text-white shadow-md'
+                : 'border-slate-300 bg-white text-slate-900 shadow-sm hover:border-teal-600 hover:bg-teal-50/40'
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-3.5">
+              <span
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                  activeTab === 'debts_owed'
+                    ? 'bg-white/15 text-white'
+                    : 'bg-teal-50 text-teal-800 border border-teal-200 group-hover:bg-teal-100'
+                }`}
+              >
+                <HandCoins className="h-6 w-6 shrink-0" />
+              </span>
+              <span className="min-w-0">
+                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span
+                    className={`text-base sm:text-lg font-bold leading-tight ${
+                      activeTab === 'debts_owed' ? 'text-white' : 'text-slate-900'
+                    }`}
+                  >
+                    Trosa
+                  </span>
+                  <span
+                    className={`font-mono text-sm sm:text-base font-bold tabular-nums whitespace-nowrap ${
+                      activeTab === 'debts_owed' ? 'text-teal-50' : 'text-teal-800'
+                    }`}
+                  >
+                    ({receivables.length})
+                  </span>
+                </span>
+                <span
+                  className={`mt-1 block text-xs leading-snug ${
+                    activeTab === 'debts_owed' ? 'text-teal-50/90' : 'text-slate-600'
+                  }`}
+                >
+                  Vola tokony haverin’ny olona aminao
+                </span>
+              </span>
+            </span>
             <span
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors ${
+              aria-hidden="true"
+              className={`flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
                 activeTab === 'debts_owed'
-                  ? 'bg-teal-700 text-white'
-                  : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200/80 group-hover:text-slate-800'
+                  ? 'bg-white text-teal-800 shadow-xs'
+                  : 'border border-slate-300 bg-slate-100 text-slate-800 group-hover:border-teal-600 group-hover:bg-teal-700 group-hover:text-white'
               }`}
             >
-              <Users className="h-4 w-4 shrink-0" />
+              {activeTab === 'debts_owed' ? (
+                <ChevronDown className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5]" />
+              ) : (
+                <ChevronRight className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5] transition-transform group-hover:translate-x-0.5" />
+              )}
             </span>
-            <span className="min-w-0">
-              <span className="flex items-baseline gap-1.5">
-                <span className="text-sm font-semibold leading-snug text-slate-900 whitespace-nowrap">
-                  Trosa
-                </span>
-                <span
-                  className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
-                    activeTab === 'debts_owed' ? 'text-teal-800' : 'text-slate-500'
-                  }`}
-                >
-                  ({receivables.length})
-                </span>
-              </span>
-              <span className="mt-0.5 block truncate text-xs text-slate-500">
-                Vola tokony haverin’ny olona aminao
-              </span>
-            </span>
-          </span>
-          {activeTab === 'debts_owed' ? (
-            <ChevronDown
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-teal-700 transition-transform"
-            />
-          ) : (
-            <ChevronRight
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-700"
-            />
-          )}
-        </button>
+          </button>
 
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'ordinary'}
-          onClick={() => setActiveTab('ordinary')}
-          className={`group flex min-h-[60px] w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 ${
-            activeTab === 'ordinary'
-              ? 'border-teal-700 ring-1 ring-teal-700 bg-teal-50/70 text-slate-900 shadow-xs'
-              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/80'
-          }`}
-        >
-          <span className="flex min-w-0 items-center gap-3">
-            <span
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors ${
-                activeTab === 'ordinary'
-                  ? 'bg-teal-700 text-white'
-                  : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200/80 group-hover:text-slate-800'
-              }`}
-            >
-              <Receipt className="h-4 w-4 shrink-0" />
-            </span>
-            <span className="min-w-0">
-              <span className="flex items-baseline gap-1.5">
-                <span className="text-sm font-semibold leading-snug text-slate-900 whitespace-nowrap">
-                  Fandaniana tsotra
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'other'}
+            onClick={() => setActiveTab('other')}
+            className={`group flex min-h-[78px] sm:min-h-[84px] w-full items-center justify-between gap-3.5 rounded-2xl border-2 px-4 py-3.5 sm:px-5 sm:py-4 text-left transition-all active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 ${
+              activeTab === 'other'
+                ? 'border-teal-800 bg-teal-700 text-white shadow-md'
+                : 'border-slate-300 bg-white text-slate-900 shadow-sm hover:border-teal-600 hover:bg-teal-50/40'
+            }`}
+          >
+            <span className="flex min-w-0 items-center gap-3.5">
+              <span
+                className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                  activeTab === 'other'
+                    ? 'bg-white/15 text-white'
+                    : 'bg-sky-50 text-sky-800 border border-sky-200 group-hover:bg-sky-100'
+                }`}
+              >
+                <Banknote className="h-6 w-6 shrink-0" />
+              </span>
+              <span className="min-w-0">
+                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span
+                    className={`text-base sm:text-lg font-bold leading-tight ${
+                      activeTab === 'other' ? 'text-white' : 'text-slate-900'
+                    }`}
+                  >
+                    Vola raisina tsotra
+                  </span>
+                  <span
+                    className={`font-mono text-sm sm:text-base font-bold tabular-nums whitespace-nowrap ${
+                      activeTab === 'other' ? 'text-teal-50' : 'text-teal-800'
+                    }`}
+                  >
+                    ({otherReceivables.length})
+                  </span>
                 </span>
                 <span
-                  className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
-                    activeTab === 'ordinary' ? 'text-teal-800' : 'text-slate-500'
+                  className={`mt-1 block text-xs leading-snug ${
+                    activeTab === 'other' ? 'text-teal-50/90' : 'text-slate-600'
                   }`}
                 >
-                  ({ordinaryReceivables.length})
+                  Karama, fandraharahana, tolotra, tambiny andrasana
                 </span>
               </span>
-              <span className="mt-0.5 block truncate text-xs text-slate-500">
-                Hofan-trano, jiro, rano, internet, écolage
-              </span>
             </span>
-          </span>
-          {activeTab === 'ordinary' ? (
-            <ChevronDown
+            <span
               aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-teal-700 transition-transform"
-            />
-          ) : (
-            <ChevronRight
-              aria-hidden="true"
-              className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-700"
-            />
-          )}
-        </button>
+              className={`flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                activeTab === 'other'
+                  ? 'bg-white text-teal-800 shadow-xs'
+                  : 'border border-slate-300 bg-slate-100 text-slate-800 group-hover:border-teal-600 group-hover:bg-teal-700 group-hover:text-white'
+              }`}
+            >
+              {activeTab === 'other' ? (
+                <ChevronDown className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5]" />
+              ) : (
+                <ChevronRight className="h-5 w-5 sm:h-6 sm:w-6 stroke-[2.5] transition-transform group-hover:translate-x-0.5" />
+              )}
+            </span>
+          </button>
+        </div>
       </div>
 
       {activeTab === 'debts_owed' ? (
@@ -839,158 +899,145 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
         </>
       ) : (
         <>
-          {/* Fandaniana tsotra Summary Strip (Strictly Ordinary Expenses, Separate from Trosa & Revenue) */}
+          {/* Vola raisina tsotra Summary Strip (Strictly Other Expected Income, Separate from Trosa) */}
           <div className="grid grid-cols-1 gap-2.5 sm:gap-4 sm:grid-cols-3">
             <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
               <p className="text-xs text-slate-500">
-                Totalin’ny fandaniana tsotra homanina
+                Mbola tokony horaisina
               </p>
-              <p className="sm:mt-1.5 tv-kpi-sub text-amber-800">
-                {formatAriary(ordinarySummary.totalToPrepare)}
+              <p className="sm:mt-1.5 tv-kpi-sub text-teal-800">
+                {formatAriary(otherSummary.totalRemaining)}
               </p>
             </div>
             <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
-              <p className="text-xs text-slate-500">Efa voaomana / voaloa</p>
+              <p className="text-xs text-slate-500">Efa voaray hatreto</p>
               <p className="sm:mt-1.5 tv-kpi-sub text-slate-900">
-                {formatAriary(ordinarySummary.totalCompleted)}
+                {formatAriary(otherSummary.totalReceived)}
               </p>
             </div>
             <div className="tv-kpi-card flex flex-wrap items-center justify-between gap-2 sm:block">
               <p className="text-xs text-slate-500">Tara fe-potoana</p>
               <p
                 className={`sm:mt-1.5 tv-kpi-sub ${
-                  ordinarySummary.overdueCount > 0 ? 'text-red-700' : 'text-slate-900'
+                  otherSummary.overdueCount > 0 ? 'text-red-700' : 'text-slate-900'
                 }`}
               >
-                {ordinarySummary.overdueCount}
+                {otherSummary.overdueCount}
               </p>
             </div>
           </div>
 
-          {/* Info separation note */}
           <div className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
-            <Receipt className="h-4 w-4 text-slate-500 shrink-0 mt-0.5" />
+            <Banknote className="h-4 w-4 text-teal-700 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Ity sokajy ity dia natokana ho an’ny faktiora sy fandaniana andavanandro mbola homanina na horaisina (toy ny hofan-trano, jiro, rano, internet, écolage). Tsy mitambatra amin’ny totalin’ny trosa izy ary tsy ovaina ho fidiram-bola na fandaniana raikitra.
+              Ity sokajy ity dia natokana ho an’ny vola andrasana horaisina tsy avy amin’ny trosa (karama, fidiram-bola avy amin’ny fandraharahana, tolotra, tambiny, varotra). Tsy mbola miditra amin’ny vola ananana izy raha tsy efa voarakitra hoe voaray.
             </p>
           </div>
 
-          {showOrdForm && (
+          {showOtherForm && (
             <form
-              onSubmit={handleSaveOrdinary}
+              onSubmit={handleSaveOther}
               className="rounded-xl border border-teal-200 bg-white p-4 sm:p-6 space-y-4"
             >
               <h3 className="tv-card-title">
-                {editingOrd
-                  ? 'Hanova fandaniana tsotra'
-                  : 'Fandaniana tsotra vaovao'}
+                {editingOther
+                  ? 'Hanova vola raisina tsotra'
+                  : 'Vola raisina tsotra vaovao'}
               </h3>
-              {ordError && (
+              {otherError && (
                 <p role="alert" className="text-xs font-medium text-red-700">
-                  {ordError}
+                  {otherError}
                 </p>
               )}
 
               <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
                 <div className="min-w-0">
-                  <label htmlFor="ord-category" className="block text-xs font-medium text-slate-700">
-                    Sokajy fandaniana
+                  <label htmlFor="other-source" className="block text-xs font-medium text-slate-700">
+                    Loharanom-bola
                   </label>
                   <select
-                    id="ord-category"
-                    value={ordCategory}
-                    onChange={(e) =>
-                      handleCategoryChange(e.target.value as OrdinaryExpenseCategory)
-                    }
+                    id="other-source"
+                    value={otherSource}
+                    onChange={(e) => setOtherSource(e.target.value as OtherReceivableSource)}
                     className="tv-select"
                   >
-                    {ORDINARY_CATEGORY_OPTIONS.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {ORDINARY_EXPENSE_CATEGORY_LABELS[cat]}
+                    {OTHER_SOURCE_OPTIONS.map((src) => (
+                      <option key={src} value={src}>
+                        {OTHER_RECEIVABLE_SOURCE_LABELS[src]}
                       </option>
                     ))}
                   </select>
                 </div>
 
                 <div className="min-w-0">
-                  <label htmlFor="ord-title" className="block text-xs font-medium text-slate-700">
-                    Anaran’ny fandaniana
+                  <label htmlFor="other-title" className="block text-xs font-medium text-slate-700">
+                    Famaritana ny vola andrasana
                   </label>
                   <input
-                    id="ord-title"
+                    id="other-title"
                     type="text"
-                    value={ordTitle}
-                    onChange={(e) => setOrdTitle(e.target.value)}
-                    placeholder="Ohatra: Hofan-trano, Jiro, Écolage..."
+                    value={otherTitle}
+                    onChange={(e) => setOtherTitle(e.target.value)}
+                    placeholder="Ohatra: Karama Desambra, Tolotra fanamboarana..."
                     className="tv-input"
                   />
                 </div>
 
                 <div className="min-w-0">
-                  <label htmlFor="ord-amount" className="block text-xs font-medium text-slate-700">
-                    Vola homanina / horaisina (Ar)
+                  <label htmlFor="other-payer" className="block text-xs font-medium text-slate-700">
+                    Avy amin’iza (Olona / Orinasa)
                   </label>
                   <input
-                    id="ord-amount"
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={ordAmount}
-                    onChange={(e) => setOrdAmount(e.target.value)}
-                    placeholder="150000"
-                    className="tv-input font-mono"
+                    id="other-payer"
+                    type="text"
+                    value={otherPayer}
+                    onChange={(e) => setOtherPayer(e.target.value)}
+                    placeholder="Ohatra: Orinasa ABC na Mpanjifa..."
+                    className="tv-input"
                   />
                 </div>
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-3">
                 <div className="min-w-0">
-                  <label htmlFor="ord-due" className="block text-xs font-medium text-slate-700">
-                    Daty farany / fandoavana
+                  <label htmlFor="other-amount" className="block text-xs font-medium text-slate-700">
+                    Vola andrasana (Ar)
                   </label>
                   <input
-                    id="ord-due"
+                    id="other-amount"
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={otherExpectedAmount}
+                    onChange={(e) => setOtherExpectedAmount(e.target.value)}
+                    placeholder="500000"
+                    className="tv-input font-mono"
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <label htmlFor="other-date" className="block text-xs font-medium text-slate-700">
+                    Daty andrasana fandraisana
+                  </label>
+                  <input
+                    id="other-date"
                     type="date"
-                    value={ordDueDate}
-                    onChange={(e) => setOrdDueDate(e.target.value)}
+                    value={otherExpectedDate}
+                    onChange={(e) => setOtherExpectedDate(e.target.value)}
                     className="tv-input"
                   />
                 </div>
 
                 <div className="min-w-0">
-                  <label htmlFor="ord-status" className="block text-xs font-medium text-slate-700">
-                    Sata fandoavana
-                  </label>
-                  <select
-                    id="ord-status"
-                    value={ordStatus}
-                    onChange={(e) =>
-                      setOrdStatus(e.target.value as OrdinaryExpenseStatus)
-                    }
-                    className="tv-select"
-                  >
-                    <option value="unpaid">
-                      {ORDINARY_EXPENSE_STATUS_LABELS.unpaid}
-                    </option>
-                    <option value="collected">
-                      {ORDINARY_EXPENSE_STATUS_LABELS.collected}
-                    </option>
-                    <option value="paid">
-                      {ORDINARY_EXPENSE_STATUS_LABELS.paid}
-                    </option>
-                  </select>
-                </div>
-
-                <div className="min-w-0">
-                  <label htmlFor="ord-notes" className="block text-xs font-medium text-slate-700">
+                  <label htmlFor="other-notes" className="block text-xs font-medium text-slate-700">
                     Fanamarihana (tsy voatery)
                   </label>
                   <input
-                    id="ord-notes"
+                    id="other-notes"
                     type="text"
-                    value={ordNotes}
-                    onChange={(e) => setOrdNotes(e.target.value)}
-                    placeholder="Ohatra: Faktiora JIRAMA volana..."
+                    value={otherNotes}
+                    onChange={(e) => setOtherNotes(e.target.value)}
+                    placeholder="Ohatra: Fandoavana amin’ny Banky na Finday..."
                     className="tv-input"
                   />
                 </div>
@@ -999,7 +1046,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
               <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex sm:justify-end">
                 <button
                   type="button"
-                  onClick={() => setShowOrdForm(false)}
+                  onClick={() => setShowOtherForm(false)}
                   className="tv-btn-secondary w-full sm:w-auto"
                 >
                   Ajanony
@@ -1011,24 +1058,158 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
             </form>
           )}
 
-          {/* Ordinary Expenses List */}
+          {/* Receipt Inline Panel for Vola raisina tsotra */}
+          {otherReceiptTarget && (
+            <form
+              onSubmit={handleOtherReceiptSubmit}
+              className="rounded-xl border border-teal-300 bg-teal-50/40 p-4 sm:p-6 space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="tv-card-title">
+                    Handray vola: {otherReceiptTarget.title}
+                  </h3>
+                  <p className="text-xs text-slate-600">
+                    Avy amin’ny {otherReceiptTarget.payer} · Ambiny mbola horaisina:{' '}
+                    <span className="font-mono font-semibold">
+                      {formatAriary(
+                        Math.max(
+                          0,
+                          otherReceiptTarget.expectedAmount - otherReceiptTarget.receivedAmount
+                        )
+                      )}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOtherReceiptAmount(
+                      String(
+                        roundMoney(
+                          Math.max(
+                            0,
+                            otherReceiptTarget.expectedAmount -
+                              otherReceiptTarget.receivedAmount
+                          )
+                        )
+                      )
+                    )
+                  }
+                  className="tv-btn-secondary min-h-[38px] text-teal-800 border-teal-700/40"
+                >
+                  Voaray manontolo
+                </button>
+              </div>
+              {otherReceiptError && (
+                <p role="alert" className="text-xs font-medium text-red-700">
+                  {otherReceiptError}
+                </p>
+              )}
+              <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="min-w-0">
+                  <label htmlFor="other-rec-amt" className="block text-xs font-medium text-slate-700">
+                    Vola voaray izao (Ar)
+                  </label>
+                  <input
+                    id="other-rec-amt"
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={otherReceiptAmount}
+                    onChange={(e) => setOtherReceiptAmount(e.target.value)}
+                    className="tv-input font-mono"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label htmlFor="other-rec-date" className="block text-xs font-medium text-slate-700">
+                    Daty nandraisana
+                  </label>
+                  <input
+                    id="other-rec-date"
+                    type="date"
+                    value={otherReceiptDate}
+                    onChange={(e) => setOtherReceiptDate(e.target.value)}
+                    className="tv-input"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label htmlFor="other-rec-acc" className="block text-xs font-medium text-slate-700">
+                    Kaonty nidirany
+                  </label>
+                  <select
+                    id="other-rec-acc"
+                    value={otherReceiptAccountId}
+                    onChange={(e) => setOtherReceiptAccountId(e.target.value)}
+                    className="tv-select"
+                  >
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="min-w-0">
+                  <label htmlFor="other-rec-notes" className="block text-xs font-medium text-slate-700">
+                    Fanamarihana (tsy voatery)
+                  </label>
+                  <input
+                    id="other-rec-notes"
+                    type="text"
+                    value={otherReceiptNotes}
+                    onChange={(e) => setOtherReceiptNotes(e.target.value)}
+                    placeholder="Ohatra: Ampahany voalohany..."
+                    className="tv-input"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                <label className="inline-flex min-h-[36px] items-start gap-2 text-xs text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={otherCreditAsIncome}
+                    onChange={(e) => setOtherCreditAsIncome(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 shrink-0"
+                  />
+                  <span className="leading-snug">
+                    Ampidiro avy hatrany amin’ny vola ananana ao amin’ilay kaonty
+                  </span>
+                </label>
+                <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2 sm:flex">
+                  <button
+                    type="button"
+                    onClick={() => setOtherReceiptTarget(null)}
+                    className="tv-btn-secondary w-full sm:w-auto"
+                  >
+                    Ajanony
+                  </button>
+                  <button type="submit" className="tv-btn-primary w-full sm:w-auto">
+                    Raketo ny fandraisana vola
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* Vola raisina tsotra List */}
           <div className="min-w-0 max-w-full rounded-xl border border-slate-200 bg-white overflow-hidden">
             <div className="border-b border-slate-100 p-3.5 sm:p-4">
               <div className="grid w-full grid-cols-1 min-[340px]:grid-cols-2 sm:inline-flex sm:w-auto items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-1 min-w-0">
                 {(
                   [
                     ['all', 'Rehetra'],
-                    ['unpaid', 'Mbola tsy voaomana'],
+                    ['open', 'Mbola misy ambiny'],
                     ['overdue', 'Tara fe-potoana'],
-                    ['done', 'Efa voaomana / naloa'],
+                    ['received', 'Voaray tanteraka'],
                   ] as const
                 ).map(([k, label]) => (
                   <button
                     key={k}
                     type="button"
-                    onClick={() => setOrdFilterStatus(k)}
+                    onClick={() => setOtherFilterStatus(k)}
                     className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2 sm:px-3 py-1 text-center text-[11px] sm:text-xs font-semibold leading-tight transition-all sm:whitespace-nowrap ${
-                      ordFilterStatus === k
+                      otherFilterStatus === k
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
@@ -1039,20 +1220,20 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
               </div>
             </div>
 
-            {filteredOrdinary.length === 0 ? (
+            {filteredOther.length === 0 ? (
               <div className="p-6 sm:p-8 text-center text-sm text-slate-500">
-                Tsy misy fandaniana tsotra voarakitra amin’ity sivana ity.
+                Tsy misy vola raisina tsotra voarakitra amin’ity sivana ity.
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {filteredOrdinary.map((item) => (
+                {filteredOther.map((item) => (
                   <div key={item.id} className="p-3.5 sm:p-5 space-y-2.5">
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          {item.status !== 'unpaid' ? (
+                          {item.status === 'received' ? (
                             <CheckCircle2 className="h-4 w-4 text-teal-700 shrink-0" />
-                          ) : item.isOverdue ? (
+                          ) : item.status === 'overdue' ? (
                             <AlertTriangle className="h-4 w-4 text-red-700 shrink-0" />
                           ) : (
                             <Clock className="h-4 w-4 text-amber-700 shrink-0" />
@@ -1060,10 +1241,9 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                           <h4 className="tv-card-title truncate">{item.title}</h4>
                         </div>
                         <p className="mt-1 text-xs text-slate-500">
-                          {ORDINARY_EXPENSE_CATEGORY_LABELS[item.category]} · Fe-potoana:{' '}
-                          {formatDateMg(item.dueDate)} ·{' '}
-                          {ORDINARY_EXPENSE_STATUS_LABELS[item.status]}
-                          {item.isOverdue ? ' (Tara)' : ''}
+                          {OTHER_RECEIVABLE_SOURCE_LABELS[item.source]} · Avy amin’ny:{' '}
+                          {item.payer} · Fe-potoana: {formatDateMg(item.expectedDate)} ·{' '}
+                          {OTHER_RECEIVABLE_STATUS_LABELS[item.status]}
                         </p>
                         {item.notes && (
                           <p className="mt-1 text-xs text-slate-600 break-words">
@@ -1075,37 +1255,39 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                       <div className="flex flex-wrap items-center justify-between gap-2.5 sm:justify-end">
                         <div className="text-left sm:text-right">
                           <p className="text-[11px] sm:text-xs text-slate-500">
-                            {item.status === 'unpaid'
-                              ? 'Vola tokony homanina'
-                              : ORDINARY_EXPENSE_STATUS_LABELS[item.status]}
+                            Ambiny mbola horaisina
                           </p>
                           <p className="tv-kpi-sub text-slate-900">
-                            {formatAriary(item.amount)}
+                            {formatAriary(item.remaining)}
+                          </p>
+                          <p className="text-[11px] sm:text-xs text-slate-500 tabular-nums">
+                            Efa voaray {formatAriary(item.receivedAmount)} /{' '}
+                            {formatAriary(item.expectedAmount)}
                           </p>
                         </div>
 
                         <div className="flex items-center gap-1.5">
-                          {item.status === 'unpaid' ? (
+                          {item.remaining > 0 && (
                             <button
                               type="button"
-                              onClick={() => handleUpdateOrdinaryStatus(item, 'paid')}
-                              className="tv-btn-secondary min-h-[40px] sm:min-h-[36px] px-3 text-teal-800 whitespace-nowrap"
+                              onClick={() => {
+                                setOtherReceiptTarget(item);
+                                setOtherReceiptAmount(String(item.remaining));
+                                setOtherReceiptDate(todayIsoDate());
+                                setOtherReceiptAccountId(accounts[0]?.id ?? '');
+                                setOtherCreditAsIncome(true);
+                                setOtherReceiptNotes('');
+                                setOtherReceiptError(null);
+                              }}
+                              className="tv-btn-primary min-h-[40px] sm:min-h-[36px] px-3 whitespace-nowrap"
                             >
-                              Efa naloa
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleUpdateOrdinaryStatus(item, 'unpaid')}
-                              className="tv-btn-secondary min-h-[40px] sm:min-h-[36px] px-3 whitespace-nowrap"
-                            >
-                              Averina tsy naloa
+                              Handray vola
                             </button>
                           )}
                           <button
                             type="button"
-                            onClick={() => openEditOrdinary(item)}
-                            aria-label={`Hanova ny fandaniana ${item.title}`}
+                            onClick={() => openEditOther(item)}
+                            aria-label={`Hanova ny ${item.title}`}
                             className="tv-btn-icon"
                           >
                             <Edit3 className="h-4 w-4" />
@@ -1114,12 +1296,12 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                             type="button"
                             onClick={() =>
                               setPendingDelete({
-                                kind: 'ordinary',
+                                kind: 'other',
                                 id: item.id,
                                 label: item.title,
                               })
                             }
-                            aria-label={`Hamafa ny fandaniana ${item.title}`}
+                            aria-label={`Hamafa ny ${item.title}`}
                             className="tv-btn-icon-danger"
                           >
                             <Trash2 className="h-4 w-4" />
@@ -1127,6 +1309,21 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    {item.history.length > 0 && (
+                      <div className="border-t border-slate-100 pt-2.5 text-xs text-slate-600">
+                        <span className="font-medium text-slate-700">
+                          Tantaran’ny fandraisana vola:{' '}
+                        </span>
+                        {item.history.map((rep, idx) => (
+                          <span key={rep.id}>
+                            {idx > 0 ? ' · ' : ''}
+                            {formatDateMg(rep.date)} ({formatAriary(rep.amount)})
+                            {rep.notes ? ` — ${rep.notes}` : ''}
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1138,12 +1335,12 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
       <ConfirmDialog
         open={!!pendingDelete}
         title={
-          pendingDelete?.kind === 'ordinary'
-            ? 'Hamafa ity fandaniana tsotra ity?'
+          pendingDelete?.kind === 'other'
+            ? 'Hamafa ity vola raisina tsotra ity?'
             : 'Hamafa ity trosa horaisina ity?'
         }
         message={
-          pendingDelete?.kind === 'ordinary'
+          pendingDelete?.kind === 'other'
             ? `Ho voafafa ny firaketana momba ny ${pendingDelete?.label ?? ''}.`
             : `Ho voafafa ny firaketana momba an’i ${pendingDelete?.label ?? ''}.`
         }
@@ -1151,8 +1348,8 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
         onCancel={() => setPendingDelete(null)}
         onConfirm={() => {
           if (pendingDelete) {
-            if (pendingDelete.kind === 'ordinary') {
-              onDeleteOrdinaryReceivable?.(pendingDelete.id);
+            if (pendingDelete.kind === 'other') {
+              onDeleteOtherReceivable?.(pendingDelete.id);
             } else {
               onDeleteReceivable(pendingDelete.id);
             }

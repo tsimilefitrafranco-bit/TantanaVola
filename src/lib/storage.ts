@@ -1,5 +1,6 @@
 import type { CustomerConfig, LedgerData, SyncOperation } from '../types/finance';
 import { createDefaultCustomerConfig, stripLegacyDemoRecords } from './seed';
+import { migrateOrdinaryReceivablesToExpenses } from './legacyMigration';
 import { coalesceSyncOperations } from './syncEngine';
 
 const DB_NAME = 'TantanaVolaDB';
@@ -150,10 +151,12 @@ export async function loadCustomerLedger(
   );
   if (row?.data) {
     const { cleaned, changed } = stripLegacyDemoRecords(row.data);
-    if (changed) {
-      await saveCustomerLedger(customerId, cleaned);
+    const { migrated, changed: migratedChanged } =
+      migrateOrdinaryReceivablesToExpenses(cleaned);
+    if (changed || migratedChanged) {
+      await saveCustomerLedger(customerId, migrated);
     }
-    return cleaned;
+    return migrated;
   }
   return null;
 }

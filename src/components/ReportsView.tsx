@@ -19,6 +19,7 @@ const KIND_LABELS: Record<HistoryEvent['kind'], string> = {
   income: 'Vola miditra',
   expense: 'Vola mivoaka',
   receivable_repayment: 'Vola tafaverina',
+  other_receivable_receipt: 'Vola raisina tsotra voaray',
   debt_repayment: 'Trosa naloa',
   savings_deposit: 'Tahiry nampidirina',
   savings_withdraw: 'Tahiry nalaina',
