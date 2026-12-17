@@ -7,7 +7,9 @@ import {
   Lock,
   PiggyBank,
   ShieldCheck,
+  ZoomIn,
 } from 'lucide-react';
+import { ImageLightbox } from './ImageLightbox';
 
 interface LandingPageProps {
   onGoRegister: () => void;
@@ -86,6 +88,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 }) => {
   const [activePreviewId, setActivePreviewId] =
     useState<PreviewItem['id']>('dashboard');
+  const [isLightboxOpen, setIsLightboxOpen] = useState(false);
 
   const activePreview =
     PREVIEW_ITEMS.find((item) => item.id === activePreviewId) ?? PREVIEW_ITEMS[0];
@@ -243,14 +246,29 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </div>
 
               <div className="bg-slate-100/60 p-2 sm:p-4">
-                <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setIsLightboxOpen(true);
+                  }}
+                  aria-label={`Hanitatra sy hijery ny sary: ${activePreview.title}`}
+                  className="group relative block w-full overflow-hidden rounded-xl border border-slate-200 bg-white text-left cursor-zoom-in transition-all hover:border-teal-600/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2"
+                >
                   <img
                     src={activePreview.imageSrc}
                     alt={activePreview.imageAlt}
                     className="block w-full h-auto object-cover object-top"
                     referrerPolicy="no-referrer"
                   />
-                </div>
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white/95 px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-sm backdrop-blur-xs transition-transform duration-150 group-hover:scale-105"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5 text-teal-700 shrink-0" />
+                    <span>Hanalehibe</span>
+                  </span>
+                </button>
               </div>
             </div>
 
@@ -401,6 +419,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <p>© {new Date().getFullYear()} TantanaVola. Zo rehetra voatokana.</p>
         </div>
       </footer>
+
+      <ImageLightbox
+        isOpen={isLightboxOpen}
+        src={activePreview.imageSrc}
+        alt={activePreview.imageAlt}
+        title={activePreview.title}
+        onClose={() => setIsLightboxOpen(false)}
+      />
     </div>
   );
 };
