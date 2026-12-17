@@ -2,11 +2,14 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Clock,
   Edit3,
   Plus,
   Receipt,
   Trash2,
+  Users,
 } from 'lucide-react';
 import type {
   Account,
@@ -312,7 +315,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
 
   return (
     <div className="space-y-5 sm:space-y-7">
-      {/* Header + 2-Category Tabs */}
+      {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0">
           <h2 className="tv-page-title">Vola horaisina</h2>
@@ -323,40 +326,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center shrink-0 min-w-0">
-          <div
-            role="tablist"
-            aria-label="Sokajy vola horaisina"
-            className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto rounded-lg border border-slate-300 bg-slate-100 p-1 min-w-0"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'debts_owed'}
-              onClick={() => setActiveTab('debts_owed')}
-              className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2.5 sm:px-3.5 py-1 text-center text-xs font-semibold transition-all whitespace-nowrap ${
-                activeTab === 'debts_owed'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Trosa ({receivables.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === 'ordinary'}
-              onClick={() => setActiveTab('ordinary')}
-              className={`min-h-[38px] sm:min-h-[34px] rounded-md px-2.5 sm:px-3.5 py-1 text-center text-xs font-semibold transition-all whitespace-nowrap ${
-                activeTab === 'ordinary'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Fandaniana tsotra ({ordinaryReceivables.length})
-            </button>
-          </div>
-
+        <div className="shrink-0">
           {activeTab === 'debts_owed' ? (
             <button
               type="button"
@@ -377,6 +347,117 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
             </button>
           )}
         </div>
+      </div>
+
+      {/* Category Navigation Buttons (Clearly separated, icon + count + chevron indicator) */}
+      <div
+        role="tablist"
+        aria-label="Sokajy vola horaisina"
+        className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'debts_owed'}
+          onClick={() => setActiveTab('debts_owed')}
+          className={`group flex min-h-[60px] w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 ${
+            activeTab === 'debts_owed'
+              ? 'border-teal-700 ring-1 ring-teal-700 bg-teal-50/70 text-slate-900 shadow-xs'
+              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/80'
+          }`}
+        >
+          <span className="flex min-w-0 items-center gap-3">
+            <span
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                activeTab === 'debts_owed'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200/80 group-hover:text-slate-800'
+              }`}
+            >
+              <Users className="h-4 w-4 shrink-0" />
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-baseline gap-1.5">
+                <span className="text-sm font-semibold leading-snug text-slate-900 whitespace-nowrap">
+                  Trosa
+                </span>
+                <span
+                  className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
+                    activeTab === 'debts_owed' ? 'text-teal-800' : 'text-slate-500'
+                  }`}
+                >
+                  ({receivables.length})
+                </span>
+              </span>
+              <span className="mt-0.5 block truncate text-xs text-slate-500">
+                Vola tokony haverin’ny olona aminao
+              </span>
+            </span>
+          </span>
+          {activeTab === 'debts_owed' ? (
+            <ChevronDown
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-teal-700 transition-transform"
+            />
+          ) : (
+            <ChevronRight
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-700"
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'ordinary'}
+          onClick={() => setActiveTab('ordinary')}
+          className={`group flex min-h-[60px] w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-700 focus-visible:ring-offset-2 ${
+            activeTab === 'ordinary'
+              ? 'border-teal-700 ring-1 ring-teal-700 bg-teal-50/70 text-slate-900 shadow-xs'
+              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50/80'
+          }`}
+        >
+          <span className="flex min-w-0 items-center gap-3">
+            <span
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                activeTab === 'ordinary'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200/80 group-hover:text-slate-800'
+              }`}
+            >
+              <Receipt className="h-4 w-4 shrink-0" />
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-baseline gap-1.5">
+                <span className="text-sm font-semibold leading-snug text-slate-900 whitespace-nowrap">
+                  Fandaniana tsotra
+                </span>
+                <span
+                  className={`font-mono text-xs font-semibold tabular-nums whitespace-nowrap ${
+                    activeTab === 'ordinary' ? 'text-teal-800' : 'text-slate-500'
+                  }`}
+                >
+                  ({ordinaryReceivables.length})
+                </span>
+              </span>
+              <span className="mt-0.5 block truncate text-xs text-slate-500">
+                Hofan-trano, jiro, rano, internet, écolage
+              </span>
+            </span>
+          </span>
+          {activeTab === 'ordinary' ? (
+            <ChevronDown
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-teal-700 transition-transform"
+            />
+          ) : (
+            <ChevronRight
+              aria-hidden="true"
+              className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-slate-700"
+            />
+          )}
+        </button>
       </div>
 
       {activeTab === 'debts_owed' ? (
