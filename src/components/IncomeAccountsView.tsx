@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   CheckCircle2,
@@ -27,12 +27,14 @@ import {
 } from '../lib/malagasy';
 import { generateUuid } from '../lib/security';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFormAutoScrollFocus } from '../hooks/useFormAutoScrollFocus';
 
 interface IncomeAccountsViewProps {
   accounts: Account[];
   incomes: IncomeRecord[];
   transfers: AccountTransfer[];
   summary: DashboardSummary;
+  openIncomeTrigger?: number;
   onSaveAccount: (acc: Account) => void;
   onDeleteAccount: (id: string) => void;
   onSaveIncome: (inc: IncomeRecord) => void;
@@ -45,6 +47,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
   incomes,
   transfers,
   summary,
+  openIncomeTrigger = 0,
   onSaveAccount,
   onDeleteAccount,
   onSaveIncome,
@@ -84,6 +87,15 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
   const [trNotes, setTrNotes] = useState('');
   const [trError, setTrError] = useState<string | null>(null);
 
+  const [accTrigger, setAccTrigger] = useState(0);
+  const [trTrigger, setTrTrigger] = useState(0);
+  const [incTrigger, setIncTrigger] = useState(0);
+  const lastExternalTriggerRef = useRef(0);
+
+  const accountFormRef = useFormAutoScrollFocus(showAccountForm, accTrigger);
+  const transferFormRef = useFormAutoScrollFocus(showTransferForm, trTrigger);
+  const incomeFormRef = useFormAutoScrollFocus(showIncomeForm, incTrigger);
+
   // Delete confirmation
   const [pendingDelete, setPendingDelete] = useState<{
     kind: 'income' | 'account';
@@ -118,6 +130,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
     setAccNotes('');
     setAccError(null);
     setShowAccountForm(true);
+    setAccTrigger((n) => n + 1);
   };
 
   const openEditAccount = (acc: Account) => {
@@ -128,6 +141,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
     setAccNotes(acc.notes || '');
     setAccError(null);
     setShowAccountForm(true);
+    setAccTrigger((n) => n + 1);
   };
 
   const handleAccountSubmit = (e: React.FormEvent) => {
@@ -165,7 +179,15 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
     setIncNotes('');
     setIncError(null);
     setShowIncomeForm(true);
+    setIncTrigger((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (openIncomeTrigger > 0 && openIncomeTrigger !== lastExternalTriggerRef.current) {
+      lastExternalTriggerRef.current = openIncomeTrigger;
+      openNewIncome();
+    }
+  }, [openIncomeTrigger]);
 
   const openEditIncome = (inc: IncomeRecord) => {
     setEditingIncome(inc);
@@ -180,6 +202,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
     setIncNotes(inc.notes || '');
     setIncError(null);
     setShowIncomeForm(true);
+    setIncTrigger((n) => n + 1);
   };
 
   const handleIncomeSubmit = (e: React.FormEvent) => {
@@ -258,7 +281,11 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
               setFromAccId(accounts[0]?.id ?? '');
               setToAccId(accounts[1]?.id ?? accounts[0]?.id ?? '');
               setTrError(null);
-              setShowTransferForm((v) => !v);
+              setShowTransferForm((v) => {
+                const next = !v;
+                if (next) setTrTrigger((n) => n + 1);
+                return next;
+              });
             }}
             disabled={accounts.length < 2}
             className="tv-btn-secondary"
@@ -346,6 +373,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
       {/* Inline Account Form */}
       {showAccountForm && (
         <form
+          ref={accountFormRef}
           onSubmit={handleAccountSubmit}
           className="rounded-xl border border-teal-200 bg-white p-4 sm:p-6 space-y-4"
         >
@@ -437,6 +465,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
       {/* Inline Transfer Form */}
       {showTransferForm && (
         <form
+          ref={transferFormRef}
           onSubmit={handleTransferSubmit}
           className="rounded-xl border border-slate-300 bg-white p-4 sm:p-6 space-y-4"
         >
@@ -537,6 +566,7 @@ export const IncomeAccountsView: React.FC<IncomeAccountsViewProps> = ({
       {/* Inline Income Form */}
       {showIncomeForm && (
         <form
+          ref={incomeFormRef}
           onSubmit={handleIncomeSubmit}
           className="rounded-xl border border-teal-200 bg-white p-4 sm:p-6 space-y-4"
         >

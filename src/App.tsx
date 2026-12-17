@@ -173,8 +173,28 @@ export default function App() {
   }, []);
 
   const [section, setSection] = useState<AppSection>('dashboard');
+  const [quickIncomeTrigger, setQuickIncomeTrigger] = useState(0);
+  const [quickExpenseTrigger, setQuickExpenseTrigger] = useState(0);
   const [period, setPeriod] = useState<OverviewPeriod>('monthly');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+
+  const navigateSection = useCallback((next: AppSection) => {
+    setQuickIncomeTrigger(0);
+    setQuickExpenseTrigger(0);
+    setSection(next);
+  }, []);
+
+  const triggerQuickAddIncome = useCallback(() => {
+    setQuickExpenseTrigger(0);
+    setSection('income');
+    setQuickIncomeTrigger((n) => n + 1);
+  }, []);
+
+  const triggerQuickAddExpense = useCallback(() => {
+    setQuickIncomeTrigger(0);
+    setSection('expenses');
+    setQuickExpenseTrigger((n) => n + 1);
+  }, []);
 
   const [activeConfig, setActiveConfig] = useState<CustomerConfig | null>(null);
   const [ledger, setLedger] = useState<LedgerData | null>(null);
@@ -1608,7 +1628,7 @@ export default function App() {
             href="#fandraisana"
             onClick={(e) => {
               e.preventDefault();
-              setSection('dashboard');
+              navigateSection('dashboard');
             }}
             className="text-xl font-bold tracking-tight text-teal-800 whitespace-nowrap shrink-0"
           >
@@ -1624,7 +1644,7 @@ export default function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setSection(item.id)}
+                onClick={() => navigateSection(item.id)}
                 className={`flex w-full min-h-[42px] items-center gap-3 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-teal-50 text-teal-900 font-semibold'
@@ -1750,7 +1770,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => setSection('income')}
+              onClick={triggerQuickAddIncome}
               aria-label="Hampiditra vola"
               className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-2 sm:px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-all hover:bg-teal-800 active:scale-[0.98] whitespace-nowrap shrink-0"
             >
@@ -1771,9 +1791,9 @@ export default function App() {
               onChangePeriod={setPeriod}
               reminders={reminders}
               advice={advice}
-              onNavigate={setSection}
-              onQuickAddIncome={() => setSection('income')}
-              onQuickAddExpense={() => setSection('expenses')}
+              onNavigate={navigateSection}
+              onQuickAddIncome={triggerQuickAddIncome}
+              onQuickAddExpense={triggerQuickAddExpense}
             />
           )}
 
@@ -1783,6 +1803,7 @@ export default function App() {
               incomes={ledger.incomes}
               transfers={ledger.transfers}
               summary={summary}
+              openIncomeTrigger={quickIncomeTrigger}
               onSaveAccount={handleSaveAccount}
               onDeleteAccount={handleDeleteAccount}
               onSaveIncome={handleSaveIncome}
@@ -1812,6 +1833,7 @@ export default function App() {
               debts={ledger.debts}
               repayments={ledger.repayments}
               accounts={ledger.accounts}
+              openExpenseTrigger={quickExpenseTrigger}
               onSaveExpense={handleSaveExpense}
               onPayExpense={handlePayExpense}
               onDeleteExpense={handleDeleteExpense}
@@ -1891,7 +1913,7 @@ export default function App() {
               key={tab.id}
               type="button"
               onClick={() => {
-                setSection(tab.id);
+                navigateSection(tab.id);
                 setMobileDrawerOpen(false);
               }}
               className={`relative flex min-h-[52px] min-w-0 flex-col items-center justify-center gap-0.5 overflow-hidden px-0.5 text-[9.5px] min-[360px]:text-[11px] font-medium transition-colors active:bg-slate-100 ${
@@ -1975,7 +1997,7 @@ export default function App() {
                     key={item.id}
                     type="button"
                     onClick={() => {
-                      setSection(item.id);
+                      navigateSection(item.id);
                       setMobileDrawerOpen(false);
                     }}
                     className={`flex min-h-[44px] min-w-0 items-center gap-2.5 rounded-lg border px-3 text-xs font-semibold transition-colors active:scale-[0.98] ${

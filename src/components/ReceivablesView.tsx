@@ -34,6 +34,7 @@ import {
 } from '../lib/receivablesHelpers';
 import { generateUuid } from '../lib/security';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFormAutoScrollFocus } from '../hooks/useFormAutoScrollFocus';
 
 interface ReceivablesViewProps {
   receivables: ReceivableRecord[];
@@ -135,6 +136,28 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
     label: string;
   } | null>(null);
 
+  const [debtTrigger, setDebtTrigger] = useState(0);
+  const [repayTrigger, setRepayTrigger] = useState(0);
+  const [otherTrigger, setOtherTrigger] = useState(0);
+  const [otherReceiptTrigger, setOtherReceiptTrigger] = useState(0);
+
+  const debtFormRef = useFormAutoScrollFocus(
+    activeTab === 'debts_owed' && showForm,
+    debtTrigger
+  );
+  const repayFormRef = useFormAutoScrollFocus(
+    activeTab === 'debts_owed' && !!repayTarget,
+    repayTrigger
+  );
+  const otherFormRef = useFormAutoScrollFocus(
+    activeTab === 'other' && showOtherForm,
+    otherTrigger
+  );
+  const otherReceiptFormRef = useFormAutoScrollFocus(
+    activeTab === 'other' && !!otherReceiptTarget,
+    otherReceiptTrigger
+  );
+
   const today = todayIsoDate();
 
   const debtSummary = useMemo(
@@ -178,6 +201,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
     setExpectedDate(todayIsoDate());
     setFormError(null);
     setShowForm(true);
+    setDebtTrigger((n) => n + 1);
   };
 
   const openEditDebt = (rec: ReceivableRecord) => {
@@ -190,6 +214,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
     setExpectedDate(rec.expectedDate);
     setFormError(null);
     setShowForm(true);
+    setDebtTrigger((n) => n + 1);
   };
 
   const handleSaveDebt = (e: React.FormEvent) => {
@@ -263,6 +288,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
     setOtherNotes('');
     setOtherError(null);
     setShowOtherForm(true);
+    setOtherTrigger((n) => n + 1);
   };
 
   const openEditOther = (item: OtherReceivableRecord) => {
@@ -275,6 +301,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
     setOtherNotes(item.notes || '');
     setOtherError(null);
     setShowOtherForm(true);
+    setOtherTrigger((n) => n + 1);
   };
 
   const handleSaveOther = (e: React.FormEvent) => {
@@ -550,6 +577,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
 
           {showForm && (
             <form
+              ref={debtFormRef}
               onSubmit={handleSaveDebt}
               className="rounded-xl border border-teal-200 bg-white p-4 sm:p-6 space-y-4"
             >
@@ -663,6 +691,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
           {/* Repayment Inline Panel */}
           {repayTarget && (
             <form
+              ref={repayFormRef}
               onSubmit={handleRepaySubmit}
               className="rounded-xl border border-teal-300 bg-teal-50/40 p-4 sm:p-6 space-y-4"
             >
@@ -846,6 +875,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                                 setRepayDate(todayIsoDate());
                                 setRepayAccountId(accounts[0]?.id ?? '');
                                 setRepayError(null);
+                                setRepayTrigger((n) => n + 1);
                               }}
                               className="tv-btn-primary min-h-[40px] sm:min-h-[36px] px-3 whitespace-nowrap"
                             >
@@ -936,6 +966,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
 
           {showOtherForm && (
             <form
+              ref={otherFormRef}
               onSubmit={handleSaveOther}
               className="rounded-xl border border-teal-200 bg-white p-4 sm:p-6 space-y-4"
             >
@@ -1061,6 +1092,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
           {/* Receipt Inline Panel for Vola raisina tsotra */}
           {otherReceiptTarget && (
             <form
+              ref={otherReceiptFormRef}
               onSubmit={handleOtherReceiptSubmit}
               className="rounded-xl border border-teal-300 bg-teal-50/40 p-4 sm:p-6 space-y-4"
             >
@@ -1278,6 +1310,7 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({
                                 setOtherCreditAsIncome(true);
                                 setOtherReceiptNotes('');
                                 setOtherReceiptError(null);
+                                setOtherReceiptTrigger((n) => n + 1);
                               }}
                               className="tv-btn-primary min-h-[40px] sm:min-h-[36px] px-3 whitespace-nowrap"
                             >

@@ -31,6 +31,7 @@ import {
   updateAdminSeller,
 } from '../lib/authClient';
 import { formatAriary } from '../lib/malagasy';
+import { useFormAutoScrollFocus } from '../hooks/useFormAutoScrollFocus';
 
 interface AdminSellersCommissionsSectionProps {
   activeSection: 'sellers' | 'commissions';
@@ -111,6 +112,23 @@ export const AdminSellersCommissionsSection: React.FC<AdminSellersCommissionsSec
   const [editingComm, setEditingComm] = useState<CommissionItem | null>(null);
   const [editCommAmount, setEditCommAmount] = useState('');
   const [editCommNotes, setEditCommNotes] = useState('');
+
+  const [createSellerTrigger, setCreateSellerTrigger] = useState(0);
+  const [editSellerTrigger, setEditSellerTrigger] = useState(0);
+  const [editCommTrigger, setEditCommTrigger] = useState(0);
+
+  const createSellerFormRef = useFormAutoScrollFocus(
+    activeSection === 'sellers' && showCreateSeller,
+    createSellerTrigger
+  );
+  const editSellerFormRef = useFormAutoScrollFocus(
+    activeSection === 'sellers' && !!editingSeller,
+    `${editingSeller?.id ?? ''}-${editSellerTrigger}`
+  );
+  const editCommFormRef = useFormAutoScrollFocus(
+    activeSection === 'commissions' && !!editingComm,
+    `${editingComm?.id ?? ''}-${editCommTrigger}`
+  );
 
   useEffect(() => {
     setCfgMode(commissionConfig.mode);
@@ -404,7 +422,13 @@ export const AdminSellersCommissionsSection: React.FC<AdminSellersCommissionsSec
             </div>
             <button
               type="button"
-              onClick={() => setShowCreateSeller((v) => !v)}
+              onClick={() =>
+                setShowCreateSeller((v) => {
+                  const next = !v;
+                  if (next) setCreateSellerTrigger((n) => n + 1);
+                  return next;
+                })
+              }
               className="tv-btn-primary w-full sm:w-auto"
             >
               <Plus className="h-4 w-4 shrink-0" />
@@ -414,6 +438,7 @@ export const AdminSellersCommissionsSection: React.FC<AdminSellersCommissionsSec
 
           {showCreateSeller && (
             <form
+              ref={createSellerFormRef}
               onSubmit={handleCreateSeller}
               className="rounded-xl border border-teal-200 bg-teal-50/40 p-4 space-y-3.5"
             >
@@ -619,6 +644,7 @@ export const AdminSellersCommissionsSection: React.FC<AdminSellersCommissionsSec
                               setEditSellerEmail(seller.email || '');
                               setEditSellerPhone(seller.phone || '');
                               setEditSellerNotes(seller.notes || '');
+                              setEditSellerTrigger((n) => n + 1);
                             }
                           }}
                           className="tv-btn-secondary min-h-[38px] px-3 text-xs"
@@ -665,6 +691,7 @@ export const AdminSellersCommissionsSection: React.FC<AdminSellersCommissionsSec
 
                     {isEditing && (
                       <form
+                        ref={editSellerFormRef}
                         onSubmit={handleSaveSellerEdit}
                         className="border-t border-slate-200 pt-3 space-y-3 bg-slate-50/70 rounded-lg p-3"
                       >
@@ -1011,6 +1038,7 @@ export const AdminSellersCommissionsSection: React.FC<AdminSellersCommissionsSec
                                 setEditingComm(comm);
                                 setEditCommAmount(String(comm.amount));
                                 setEditCommNotes(comm.notes || '');
+                                setEditCommTrigger((n) => n + 1);
                               }
                             }}
                             className="tv-btn-secondary min-h-[38px] px-3 text-xs"
@@ -1034,6 +1062,7 @@ export const AdminSellersCommissionsSection: React.FC<AdminSellersCommissionsSec
 
                   {isEditing && (
                     <form
+                      ref={editCommFormRef}
                       onSubmit={handleSaveCommissionEdit}
                       className="border-t border-slate-200 pt-3 space-y-3 bg-slate-50/70 rounded-lg p-3"
                     >

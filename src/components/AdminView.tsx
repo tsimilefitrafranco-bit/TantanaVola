@@ -44,6 +44,7 @@ import {
 } from '../lib/authClient';
 import { AdminSellersCommissionsSection } from './AdminSellersCommissionsSection';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFormAutoScrollFocus } from '../hooks/useFormAutoScrollFocus';
 
 interface AdminViewProps {
   currentAdminId: string;
@@ -135,6 +136,24 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
   const [deleteTarget, setDeleteTarget] = useState<AdminCustomerItem | null>(null);
   const [pendingRestorePayload, setPendingRestorePayload] = useState<unknown | null>(null);
   const [backupBusy, setBackupBusy] = useState(false);
+
+  const [createTrigger, setCreateTrigger] = useState(0);
+  const [editTrigger, setEditTrigger] = useState(0);
+  const [approvalTrigger, setApprovalTrigger] = useState(0);
+
+  const createFormRef = useFormAutoScrollFocus(
+    activeTab === 'customers' && showCreateForm,
+    createTrigger
+  );
+  const editFormRef = useFormAutoScrollFocus(
+    activeTab === 'customers' && !!editingCustomer,
+    `${editingCustomer?.id ?? ''}-${editTrigger}`
+  );
+  const approvalFormRef = useFormAutoScrollFocus(
+    !!approvalTarget,
+    `${approvalTarget?.id ?? ''}-${approvalTrigger}`,
+    { isModal: true }
+  );
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -299,6 +318,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
         : ''
     );
     setApprovalNotes(c.notes || '');
+    setApprovalTrigger((n) => n + 1);
   };
 
   const handleSubmitApproval = async (e: React.FormEvent) => {
@@ -381,6 +401,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
     setEditName(c.fullName);
     setEditNotes(c.notes || '');
     setEditNewPassword('');
+    setEditTrigger((n) => n + 1);
   };
 
   const handleEditSubmit = async (e: React.FormEvent) => {
@@ -547,7 +568,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
           {activeTab === 'customers' && (
             <button
               type="button"
-              onClick={() => setShowCreateForm((v) => !v)}
+              onClick={() =>
+                setShowCreateForm((v) => {
+                  const next = !v;
+                  if (next) setCreateTrigger((n) => n + 1);
+                  return next;
+                })
+              }
               className="tv-btn-primary w-full sm:w-auto"
             >
               <Plus className="h-4 w-4 shrink-0" />
@@ -756,7 +783,11 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
 
       {/* Create Customer Form */}
       {showCreateForm && (
-        <form onSubmit={handleCreateSubmit} className="tv-card border-teal-200 space-y-4">
+        <form
+          ref={createFormRef}
+          onSubmit={handleCreateSubmit}
+          className="tv-card border-teal-200 space-y-4"
+        >
           <h3 className="tv-card-title">Mamorona kaonty mpanjifa vaovao</h3>
           <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
             <div className="min-w-0">
@@ -1157,6 +1188,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
 
                   {isEditing && (
                     <form
+                      ref={editFormRef}
                       onSubmit={handleEditSubmit}
                       className="border-t border-slate-200 pt-3.5 space-y-3 bg-slate-50/70 rounded-lg p-3"
                     >
@@ -1319,6 +1351,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ currentAdminId }) => {
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
         >
           <form
+            ref={approvalFormRef}
             onSubmit={handleSubmitApproval}
             className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-lg space-y-4"
           >

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -33,12 +33,14 @@ import {
 import { resolveDebtStatus, resolveExpenseStatus, roundMoney } from '../lib/finance';
 import { generateUuid } from '../lib/security';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFormAutoScrollFocus } from '../hooks/useFormAutoScrollFocus';
 
 interface ExpensesDebtsViewProps {
   expenses: ExpenseRecord[];
   debts: DebtRecord[];
   repayments: RepaymentRecord[];
   accounts: Account[];
+  openExpenseTrigger?: number;
   onSaveExpense: (exp: ExpenseRecord) => void;
   onPayExpense: (exp: ExpenseRecord, payAmount: number, payDate: string, accountId: string) => void;
   onDeleteExpense: (id: string) => void;
@@ -59,6 +61,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
   debts,
   repayments,
   accounts,
+  openExpenseTrigger = 0,
   onSaveExpense,
   onPayExpense,
   onDeleteExpense,
@@ -120,6 +123,29 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
     label: string;
   } | null>(null);
 
+  const [expTrigger, setExpTrigger] = useState(0);
+  const [payExpTrigger, setPayExpTrigger] = useState(0);
+  const [debtTrigger, setDebtTrigger] = useState(0);
+  const [debtRepayTrigger, setDebtRepayTrigger] = useState(0);
+  const lastExternalTriggerRef = useRef(0);
+
+  const expFormRef = useFormAutoScrollFocus(
+    activeTab === 'expenses' && showExpForm,
+    expTrigger
+  );
+  const payExpFormRef = useFormAutoScrollFocus(
+    activeTab === 'expenses' && !!payingExp,
+    payExpTrigger
+  );
+  const debtFormRef = useFormAutoScrollFocus(
+    activeTab === 'debts' && showDebtForm,
+    debtTrigger
+  );
+  const debtRepayFormRef = useFormAutoScrollFocus(
+    activeTab === 'debts' && !!repayingDebt,
+    debtRepayTrigger
+  );
+
   const today = todayIsoDate();
 
   const filteredExpenses = useMemo(() => {
@@ -173,7 +199,16 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
     setExpNotes('');
     setExpError(null);
     setShowExpForm(true);
+    setExpTrigger((n) => n + 1);
   };
+
+  useEffect(() => {
+    if (openExpenseTrigger > 0 && openExpenseTrigger !== lastExternalTriggerRef.current) {
+      lastExternalTriggerRef.current = openExpenseTrigger;
+      setActiveTab('expenses');
+      openNewExpense();
+    }
+  }, [openExpenseTrigger]);
 
   const openEditExpense = (exp: ExpenseRecord) => {
     setEditingExp(exp);
@@ -201,6 +236,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
     setExpNotes(exp.notes || '');
     setExpError(null);
     setShowExpForm(true);
+    setExpTrigger((n) => n + 1);
   };
 
   const handleExpSubmit = (e: React.FormEvent) => {
@@ -270,6 +306,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
     setDebtDue(todayIsoDate());
     setDebtError(null);
     setShowDebtForm(true);
+    setDebtTrigger((n) => n + 1);
   };
 
   const handleDebtSubmit = (e: React.FormEvent) => {
@@ -385,6 +422,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
         <>
           {showExpForm && (
             <form
+              ref={expFormRef}
               onSubmit={handleExpSubmit}
               className="rounded-xl border border-teal-200 bg-white p-4 sm:p-6 space-y-4"
             >
@@ -629,6 +667,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
 
           {payingExp && (
             <form
+              ref={payExpFormRef}
               onSubmit={handlePayExpenseSubmit}
               className="rounded-xl border border-teal-300 bg-teal-50/40 p-4 sm:p-6 space-y-4"
             >
@@ -817,6 +856,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                               setPayExpAmount(String(exp.remaining));
                               setPayExpDate(todayIsoDate());
                               setPayExpAccId(exp.accountId || accounts[0]?.id || '');
+                              setPayExpTrigger((n) => n + 1);
                             }}
                             className="tv-btn-primary min-h-[40px] sm:min-h-[36px] px-3 text-xs whitespace-nowrap"
                           >
@@ -858,6 +898,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
           {/* Debts I Owe Tab */}
           {showDebtForm && (
             <form
+              ref={debtFormRef}
               onSubmit={handleDebtSubmit}
               className="rounded-xl border border-teal-200 bg-white p-4 sm:p-6 space-y-4"
             >
@@ -967,6 +1008,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
 
           {repayingDebt && (
             <form
+              ref={debtRepayFormRef}
               onSubmit={handleDebtRepaySubmit}
               className="rounded-xl border border-teal-300 bg-teal-50/40 p-4 sm:p-6 space-y-4"
             >
@@ -1092,6 +1134,7 @@ export const ExpensesDebtsView: React.FC<ExpensesDebtsViewProps> = ({
                               setDebtPayDate(todayIsoDate());
                               setDebtPayAccId(accounts[0]?.id ?? '');
                               setDebtPayError(null);
+                              setDebtRepayTrigger((n) => n + 1);
                             }}
                             className="tv-btn-primary min-h-[40px] sm:min-h-[36px] px-3 text-xs whitespace-nowrap"
                           >

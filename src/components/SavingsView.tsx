@@ -23,6 +23,7 @@ import { calculateSavingsGoalStats, roundMoney } from '../lib/finance';
 import { generateUuid } from '../lib/security';
 import type { LedgerData } from '../types/finance';
 import { ConfirmDialog } from './ConfirmDialog';
+import { useFormAutoScrollFocus } from '../hooks/useFormAutoScrollFocus';
 
 interface SavingsViewProps {
   ledger: LedgerData;
@@ -60,6 +61,11 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
   const [txError, setTxError] = useState<string | null>(null);
 
   const [pendingDelete, setPendingDelete] = useState<SavingsGoal | null>(null);
+  const [goalTrigger, setGoalTrigger] = useState(0);
+  const [txTrigger, setTxTrigger] = useState(0);
+
+  const goalFormRef = useFormAutoScrollFocus(showGoalForm, goalTrigger);
+  const txFormRef = useFormAutoScrollFocus(!!txTarget, txTrigger);
 
   const goalStats = useMemo(() => {
     const today = todayIsoDate();
@@ -93,6 +99,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
     setNotes('');
     setGoalError(null);
     setShowGoalForm(true);
+    setGoalTrigger((n) => n + 1);
   };
 
   const openEditGoal = (g: SavingsGoal) => {
@@ -107,6 +114,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
     setNotes(g.notes || '');
     setGoalError(null);
     setShowGoalForm(true);
+    setGoalTrigger((n) => n + 1);
   };
 
   const handleGoalSubmit = (e: React.FormEvent) => {
@@ -219,6 +227,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
 
       {showGoalForm && (
         <form
+          ref={goalFormRef}
           onSubmit={handleGoalSubmit}
           className="rounded-xl border border-teal-200 bg-white p-4 sm:p-6 space-y-4"
         >
@@ -339,6 +348,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
 
       {txTarget && (
         <form
+          ref={txFormRef}
           onSubmit={handleTxSubmit}
           className="rounded-xl border border-teal-300 bg-teal-50/40 p-4 sm:p-6 space-y-4"
         >
@@ -509,6 +519,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                     setTxAccountId(goal.accountId || accounts[0]?.id || '');
                     setTxReason('');
                     setTxError(null);
+                    setTxTrigger((n) => n + 1);
                   }}
                   className="tv-btn-primary min-h-[40px] sm:min-h-[36px] px-3"
                 >
@@ -524,6 +535,7 @@ export const SavingsView: React.FC<SavingsViewProps> = ({
                     setTxAccountId(goal.accountId || accounts[0]?.id || '');
                     setTxReason('');
                     setTxError(null);
+                    setTxTrigger((n) => n + 1);
                   }}
                   disabled={stats.saved <= 0}
                   className="tv-btn-secondary min-h-[40px] sm:min-h-[36px] px-3"

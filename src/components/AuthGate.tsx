@@ -17,6 +17,7 @@ import {
   requestPasswordRecovery,
   resetPasswordWithToken,
 } from '../lib/authClient';
+import { useFormAutoScrollFocus } from '../hooks/useFormAutoScrollFocus';
 
 interface AuthGateProps {
   isOnline: boolean;
@@ -55,6 +56,13 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(sessionNotice || null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [modeTrigger, setModeTrigger] = useState(0);
+
+  const authFormRef = useFormAutoScrollFocus(
+    true,
+    `${mode}-${modeTrigger}`,
+    { onlyScrollIfNeeded: true }
+  );
 
   useEffect(() => {
     if (sessionNotice) {
@@ -79,6 +87,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
 
   const switchMode = (next: AuthScreenMode) => {
     setMode(next);
+    setModeTrigger((n) => n + 1);
     setErrorMsg(null);
     setSuccessMsg(null);
     setPassword('');
@@ -321,7 +330,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           )}
 
           {mode === 'admin_setup' && needsAdminSetup ? (
-            <form onSubmit={handleAdminSetupSubmit} className="space-y-4">
+            <form ref={authFormRef} onSubmit={handleAdminSetupSubmit} className="space-y-4">
               <button
                 type="button"
                 onClick={() => switchMode('login')}
@@ -457,7 +466,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               )}
 
               {mode === 'login' && (
-                <form onSubmit={handleLoginSubmit} className="space-y-4">
+                <form ref={authFormRef} onSubmit={handleLoginSubmit} className="space-y-4">
                   <div className="min-w-0">
                     <label htmlFor="auth-email" className="block text-xs font-medium text-slate-700">
                       Adiresy mailaka
@@ -511,7 +520,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               )}
 
               {mode === 'register' && (
-                <form onSubmit={handleRegisterSubmit} className="space-y-4">
+                <form ref={authFormRef} onSubmit={handleRegisterSubmit} className="space-y-4">
                   <p className="text-xs text-slate-600 leading-relaxed">
                     Ho an’ny mpanjifa efa nividy ny fampiharana: rehefa vita ny fangatahana dia mila fankatoavana avy amin’ny mpitantana aloha vao misokatra ny fidirana.
                   </p>
@@ -609,7 +618,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               )}
 
               {mode === 'forgot' && (
-                <form onSubmit={handleForgotSubmit} className="space-y-4">
+                <form ref={authFormRef} onSubmit={handleForgotSubmit} className="space-y-4">
                   <button
                     type="button"
                     onClick={() => switchMode('login')}
@@ -666,7 +675,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               )}
 
               {mode === 'reset' && (
-                <form onSubmit={handleResetSubmit} className="space-y-4">
+                <form ref={authFormRef} onSubmit={handleResetSubmit} className="space-y-4">
                   <button
                     type="button"
                     onClick={() => switchMode('login')}
