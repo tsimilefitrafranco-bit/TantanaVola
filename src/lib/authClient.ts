@@ -37,13 +37,19 @@ async function apiRequest<T>(
     headers['Content-Type'] = 'application/json';
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutMs = method === 'GET' ? 12000 : 20000;
+  const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
   try {
     const res = await fetch(buildApiUrl(url), {
       method,
       headers,
       credentials: 'include',
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller?.signal,
     });
+    if (timeoutId) clearTimeout(timeoutId);
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
     const text = await res.text();
     let parsed: Record<string, unknown> | null = null;
@@ -102,6 +108,7 @@ async function apiRequest<T>(
       data: parsed as unknown as T,
     };
   } catch (err) {
+    if (timeoutId) clearTimeout(timeoutId);
     const netDetail = err instanceof Error ? err.message : String(err);
     if (import.meta.env.DEV) {
       console.error(`[TantanaVola API] ${method} ${url} network error:`, netDetail);

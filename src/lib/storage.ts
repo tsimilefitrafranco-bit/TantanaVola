@@ -13,100 +13,168 @@ const STORE_META = 'meta';
 const ACTIVE_CUSTOMER_KEY = 'activeCustomerId';
 const MEMORY_FALLBACK: Record<string, unknown> = {};
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+let idbUnavailable = false;
+
 function hasIndexedDb(): boolean {
-  return typeof indexedDB !== 'undefined';
+  return !idbUnavailable && typeof indexedDB !== 'undefined';
 }
 
-let cachedDbPromise: Promise<IDBDatabase> | null = null;
+function readLocalFallback<T>(storeName: string, key: string): T | undefined {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(`${DB_NAME}:${storeName}:${key}`);
+      if (raw) return JSON.parse(raw) as T;
+    }
+  } catch {
+    // Ignore localStorage security/parse errors
+  }
+  return MEMORY_FALLBACK[`${storeName}:${key}`] as T | undefined;
+}
+
+function writeLocalFallback<T>(storeName: string, fallbackKey: string, value: T): void {
+  MEMORY_FALLBACK[`${storeName}:${fallbackKey}`] = value;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${DB_NAME}:${storeName}:${fallbackKey}`, JSON.stringify(value));
+    }
+  } catch {
+    // Ignore storage quota or SecurityError in restricted private browsing
+  }
+}
 
 function openDatabase(): Promise<IDBDatabase> {
+  if (idbUnavailable || typeof indexedDB === 'undefined') {
+    return Promise.reject(new Error('IndexedDB unavailable'));
+  }
   if (cachedDbPromise) return cachedDbPromise;
   cachedDbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) {
-        db.createObjectStore(STORE_CUSTOMERS, { keyPath: 'customerId' });
-      }
-      if (!db.objectStoreNames.contains(STORE_LEDGERS)) {
-        db.createObjectStore(STORE_LEDGERS, { keyPath: 'customerId' });
-      }
-      if (!db.objectStoreNames.contains(STORE_SYNC)) {
-        db.createObjectStore(STORE_SYNC, { keyPath: 'customerId' });
-      }
-      if (!db.objectStoreNames.contains(STORE_META)) {
-        db.createObjectStore(STORE_META, { keyPath: 'key' });
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onversionchange = () => {
-        db.close();
-        cachedDbPromise = null;
+    try {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_CUSTOMERS)) {
+          db.createObjectStore(STORE_CUSTOMERS, { keyPath: 'customerId' });
+        }
+        if (!db.objectStoreNames.contains(STORE_LEDGERS)) {
+          db.createObjectStore(STORE_LEDGERS, { keyPath: 'customerId' });
+        }
+        if (!db.objectStoreNames.contains(STORE_SYNC)) {
+          db.createObjectStore(STORE_SYNC, { keyPath: 'customerId' });
+        }
+        if (!db.objectStoreNames.contains(STORE_META)) {
+          db.createObjectStore(STORE_META, { keyPath: 'key' });
+        }
       };
-      resolve(db);
-    };
-    req.onerror = () => {
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          cachedDbPromise = null;
+        };
+        resolve(db);
+      };
+      req.onerror = () => {
+        cachedDbPromise = null;
+        idbUnavailable = true;
+        reject(req.error || new Error('IndexedDB open failed'));
+      };
+      req.onblocked = () => {
+        cachedDbPromise = null;
+        idbUnavailable = true;
+        reject(new Error('IndexedDB open blocked'));
+      };
+    } catch (err) {
       cachedDbPromise = null;
-      reject(req.error);
-    };
+      idbUnavailable = true;
+      reject(err);
+    }
   });
   return cachedDbPromise;
 }
 
 async function idbGet<T>(storeName: string, key: string): Promise<T | undefined> {
   if (!hasIndexedDb()) {
-    try {
-      const raw = localStorage.getItem(`${DB_NAME}:${storeName}:${key}`);
-      return raw ? (JSON.parse(raw) as T) : (MEMORY_FALLBACK[`${storeName}:${key}`] as T);
-    } catch {
-      return MEMORY_FALLBACK[`${storeName}:${key}`] as T;
-    }
+    return readLocalFallback<T>(storeName, key);
   }
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readonly');
-    const store = tx.objectStore(storeName);
-    const req = store.get(key);
-    req.onsuccess = () => resolve(req.result as T | undefined);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    const db = await openDatabase();
+    return await new Promise<T | undefined>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.get(key);
+      req.onsuccess = () => resolve(req.result as T | undefined);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    idbUnavailable = true;
+    return readLocalFallback<T>(storeName, key);
+  }
 }
 
 async function idbPut<T>(storeName: string, value: T, fallbackKey: string): Promise<void> {
   if (!hasIndexedDb()) {
-    MEMORY_FALLBACK[`${storeName}:${fallbackKey}`] = value;
-    try {
-      localStorage.setItem(`${DB_NAME}:${storeName}:${fallbackKey}`, JSON.stringify(value));
-    } catch {
-      // Ignore storage quota errors in fallback
-    }
+    writeLocalFallback(storeName, fallbackKey, value);
     return;
   }
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite');
-    const store = tx.objectStore(storeName);
-    const req = store.put(value);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const req = store.put(value);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    idbUnavailable = true;
+    writeLocalFallback(storeName, fallbackKey, value);
+  }
+}
+
+function readAllLocalFallback<T>(storeName: string): T[] {
+  const map = new Map<string, T>();
+  const prefix = `${DB_NAME}:${storeName}:`;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefix)) {
+          const raw = localStorage.getItem(k);
+          if (raw) {
+            map.set(k.slice(prefix.length), JSON.parse(raw) as T);
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore localStorage enumeration errors
+  }
+  for (const [k, v] of Object.entries(MEMORY_FALLBACK)) {
+    if (k.startsWith(`${storeName}:`)) {
+      map.set(k.slice(`${storeName}:`.length), v as T);
+    }
+  }
+  return Array.from(map.values());
 }
 
 async function idbGetAll<T>(storeName: string): Promise<T[]> {
   if (!hasIndexedDb()) {
-    return Object.entries(MEMORY_FALLBACK)
-      .filter(([k]) => k.startsWith(`${storeName}:`))
-      .map(([, v]) => v as T);
+    return readAllLocalFallback<T>(storeName);
   }
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readonly');
-    const store = tx.objectStore(storeName);
-    const req = store.getAll();
-    req.onsuccess = () => resolve((req.result as T[]) || []);
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    const db = await openDatabase();
+    return await new Promise<T[]>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readonly');
+      const store = tx.objectStore(storeName);
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as T[]) || []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    idbUnavailable = true;
+    return readAllLocalFallback<T>(storeName);
+  }
 }
 
 export async function getActiveCustomerId(): Promise<string> {
@@ -208,24 +276,35 @@ export async function enqueueSyncOperation(
 const OFFLINE_AUTH_META_KEY = 'offlineAuthSession';
 export const OFFLINE_AUTH_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // 7 days max without online revalidation
 
+function deleteLocalFallback(storeName: string, key: string): void {
+  delete MEMORY_FALLBACK[`${storeName}:${key}`];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(`${DB_NAME}:${storeName}:${key}`);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 async function idbDelete(storeName: string, key: string): Promise<void> {
   if (!hasIndexedDb()) {
-    delete MEMORY_FALLBACK[`${storeName}:${key}`];
-    try {
-      localStorage.removeItem(`${DB_NAME}:${storeName}:${key}`);
-    } catch {
-      // Ignore storage errors
-    }
+    deleteLocalFallback(storeName, key);
     return;
   }
-  const db = await openDatabase();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(storeName, 'readwrite');
-    const store = tx.objectStore(storeName);
-    const req = store.delete(key);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
-  });
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      const req = store.delete(key);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    idbUnavailable = true;
+    deleteLocalFallback(storeName, key);
+  }
 }
 
 export async function saveOfflineAuthSession(

@@ -30,7 +30,151 @@
     />
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased selection:bg-teal-100 selection:text-teal-900">
+    <noscript>
+      <div style="max-width:480px;margin:48px auto;padding:24px;border:1px solid #cbd5e1;border-radius:14px;background:#ffffff;font-family:system-ui,-apple-system,sans-serif;color:#0f172a;">
+        <h1 style="margin:0 0 8px;font-size:18px;font-weight:700;">TantanaVola — Ilaina ny JavaScript</h1>
+        <p style="margin:0;font-size:14px;line-height:1.5;color:#475569;">
+          Alefaso ny JavaScript eo amin’ny fitetezana ampiasainao mba hahafahana mampiasa ny rindran-kajy TantanaVola.
+        </p>
+      </div>
+    </noscript>
     <div id="root"></div>
+    <div id="tv-boot-fallback" hidden style="display:none;max-width:480px;margin:48px auto;padding:24px;border:1px solid #cbd5e1;border-radius:14px;background:#ffffff;font-family:system-ui,-apple-system,sans-serif;color:#0f172a;box-shadow:0 4px 16px rgba(15,23,42,0.06);"></div>
+    <script>
+      (function () {
+        var RECOVERY_KEY = 'tv_boot_recover_v1';
+        var fallbackEl = document.getElementById('tv-boot-fallback');
+        var shown = false;
+
+        function clearCachesAndReload() {
+          var finish = function () {
+            window.location.reload();
+          };
+          try {
+            var tasks = [];
+            if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  return Promise.all(regs.map(function (r) { return r.unregister(); }));
+                })
+              );
+            }
+            if (window.caches && window.caches.keys) {
+              tasks.push(
+                window.caches.keys().then(function (keys) {
+                  return Promise.all(keys.map(function (k) { return window.caches.delete(k); }));
+                })
+              );
+            }
+            if (tasks.length > 0 && typeof Promise !== 'undefined') {
+              Promise.all(tasks).then(finish, finish);
+              return;
+            }
+          } catch (e) {}
+          finish();
+        }
+
+        window.__TV_RESET_CACHES_AND_RELOAD__ = clearCachesAndReload;
+        window.__TV_CLEAR_BOOT_RECOVERY__ = function () {
+          try { sessionStorage.removeItem(RECOVERY_KEY); } catch (e) {}
+          if (fallbackEl) {
+            fallbackEl.style.display = 'none';
+            fallbackEl.setAttribute('hidden', '');
+          }
+        };
+
+        function isSameOriginAppAsset(url) {
+          if (!url) return false;
+          try {
+            var parsed = new URL(url, window.location.href);
+            if (parsed.origin !== window.location.origin) return false;
+            return /\/(assets|src)\//.test(parsed.pathname) || /\.(js|mjs|css)(\?|$)/.test(parsed.pathname);
+          } catch (e) {
+            return false;
+          }
+        }
+
+        function showFallback(reasonText) {
+          if (window.__TV_APP_MOUNTED__ || shown || !fallbackEl) return;
+          shown = true;
+          fallbackEl.removeAttribute('hidden');
+          fallbackEl.style.display = 'block';
+          fallbackEl.innerHTML =
+            '<h1 style="margin:0 0 8px;font-size:18px;font-weight:700;color:#0f172a;">Tsy tafavoaka tanteraka ny TantanaVola</h1>' +
+            '<p style="margin:0 0 16px;font-size:14px;line-height:1.5;color:#475569;">' + reasonText + '</p>' +
+            '<div style="display:flex;flex-wrap:wrap;gap:10px;">' +
+              '<button type="button" id="tv-boot-clear-btn" style="cursor:pointer;min-height:44px;padding:10px 16px;border-radius:10px;border:none;background:#0f766e;color:#ffffff;font-size:13px;font-weight:600;">Havaozy sy hanadio tahiry</button>' +
+              '<button type="button" id="tv-boot-retry-btn" style="cursor:pointer;min-height:44px;padding:10px 16px;border-radius:10px;border:1px solid #cbd5e1;background:#ffffff;color:#0f172a;font-size:13px;font-weight:600;">Andramo indray</button>' +
+            '</div>';
+          var clearBtn = document.getElementById('tv-boot-clear-btn');
+          var retryBtn = document.getElementById('tv-boot-retry-btn');
+          if (clearBtn) clearBtn.onclick = clearCachesAndReload;
+          if (retryBtn) retryBtn.onclick = function () { window.location.reload(); };
+        }
+
+        function handleAssetOrBootFailure(reasonText, allowAutoRecover) {
+          if (window.__TV_APP_MOUNTED__) return;
+          if (allowAutoRecover) {
+            var alreadyTried = false;
+            try {
+              alreadyTried = sessionStorage.getItem(RECOVERY_KEY) === '1';
+              if (!alreadyTried) sessionStorage.setItem(RECOVERY_KEY, '1');
+            } catch (e) {}
+            if (!alreadyTried) {
+              clearCachesAndReload();
+              return;
+            }
+          }
+          showFallback(reasonText);
+        }
+
+        window.addEventListener('error', function (ev) {
+          if (window.__TV_APP_MOUNTED__) return;
+          var target = ev && ev.target;
+          if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+            var assetUrl = target.src || target.href || '';
+            if (isSameOriginAppAsset(assetUrl)) {
+              handleAssetOrBootFailure(
+                'Nisy rakitra (JS/CSS) tsy tafiditra na efa niova taorian’ny fanavaozana. Tsindrio eto ambany hanadio ny tahiry sy hamerina hanokatra ny pejy.',
+                true
+              );
+            }
+            return;
+          }
+          handleAssetOrBootFailure(
+            'Nisy olana ara-teknika teo am-panokafana ny fampiharana tato amin’ity fitetezana ity.',
+            false
+          );
+        }, true);
+
+        window.addEventListener('vite:preloadError', function (ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          var alreadyTried = false;
+          try {
+            alreadyTried = sessionStorage.getItem(RECOVERY_KEY) === '1';
+            if (!alreadyTried) sessionStorage.setItem(RECOVERY_KEY, '1');
+          } catch (e) {}
+          if (!alreadyTried) {
+            clearCachesAndReload();
+          } else if (!window.__TV_APP_MOUNTED__) {
+            showFallback(
+              'Misy fanavaozana vaovao ny TantanaVola. Tsindrio eto ambany hanavaozana ny pejy.'
+            );
+          }
+        });
+
+        window.setTimeout(function () {
+          if (!window.__TV_APP_MOUNTED__) {
+            var root = document.getElementById('root');
+            if (!root || root.childElementCount === 0) {
+              showFallback(
+                'Ela loatra ny fampidirana ny fampiharana. Hamarino ny fifandraisanao amin’ny aterineto na tsindrio ny fanavaozana.'
+              );
+            }
+          }
+        }, 12000);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

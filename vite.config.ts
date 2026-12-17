@@ -50,7 +50,17 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           navigateFallback: 'index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/\.netlify\/functions\//],
+          navigateFallbackDenylist: [
+            /^\/api\//,
+            /^\/\.netlify\/functions\//,
+            /^\/assets\//,
+            /^\/previews\//,
+            /^\/manifest\.webmanifest$/,
+            /^\/sw\.js$/,
+            /^\/registerSW\.js$/,
+            /^\/workbox-.*\.js$/,
+            /\.[^/?]+$/,
+          ],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           runtimeCaching: [
             {
@@ -115,6 +125,10 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      target: ['es2020', 'chrome87', 'edge88', 'firefox78', 'safari14'],
+      cssTarget: ['chrome87', 'edge88', 'firefox78', 'safari14'],
+    },
     resolve: {
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),

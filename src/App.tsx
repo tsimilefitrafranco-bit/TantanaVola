@@ -385,60 +385,63 @@ export default function App() {
 
   const bootstrap = useCallback(async () => {
     setBooting(true);
-    const params = new URLSearchParams(window.location.search);
-    const tokenParam = params.get('resetToken') || '';
-    if (tokenParam) {
-      setInitialResetToken(tokenParam);
-      params.delete('resetToken');
-      const nextSearch = params.toString();
-      const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
-      window.history.replaceState({}, '', nextUrl);
-    }
-
-    const browserOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
-    if (browserOnline) {
-      const [statusRes, sessionRes] = await Promise.all([
-        fetchBootstrapStatus(),
-        fetchCurrentSession(),
-      ]);
-      if (statusRes.ok && statusRes.data) {
-        setNeedsAdminSetup(Boolean(statusRes.data.needsAdminSetup));
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tokenParam = params.get('resetToken') || '';
+      if (tokenParam) {
+        setInitialResetToken(tokenParam);
+        params.delete('resetToken');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
       }
 
-      if (sessionRes.ok && sessionRes.data?.user && sessionRes.data.user.status === 'active') {
-        await activateAuthenticatedUser(sessionRes.data.user);
-        setBooting(false);
-        return;
+      const browserOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
+      if (browserOnline) {
+        const [statusRes, sessionRes] = await Promise.all([
+          fetchBootstrapStatus(),
+          fetchCurrentSession(),
+        ]);
+        if (statusRes.ok && statusRes.data) {
+          setNeedsAdminSetup(Boolean(statusRes.data.needsAdminSetup));
+        }
+
+        if (sessionRes.ok && sessionRes.data?.user && sessionRes.data.user.status === 'active') {
+          await activateAuthenticatedUser(sessionRes.data.user);
+          return;
+        }
+
+        if (sessionRes.statusCode !== 0) {
+          const configErrNotice = statusRes.data?.envAdminConfigError
+            ? 'Fanamarihana: Tsy ara-dalàna ny ADMIN_EMAIL na ADMIN_PASSWORD ao amin’ny lohamilina (ilaina mailaka marina sy teny miafina 8+ tarehin-tsoratra).'
+            : undefined;
+          await terminateSession(
+            sessionRes.statusCode === 403
+              ? sessionRes.messageMg || 'Voasakana na miandry fankatoavana ity kaonty ity.'
+              : sessionRes.statusCode >= 500 ||
+                  sessionRes.statusCode === 404 ||
+                  sessionRes.errorCode === 'INVALID_API_RESPONSE'
+              ? sessionRes.detail
+                ? `Tsy afaka nanamarina ny kaonty tamin’ny lohamilina (${sessionRes.detail}).`
+                : 'Tsy afaka nanamarina ny kaonty tamin’ny lohamilina. Hamarino ny fiasan’ny lohamilina.'
+              : configErrNotice
+          );
+          return;
+        }
+        // True network unreachable (statusCode === 0) falls through to offline verification
       }
 
-      if (sessionRes.statusCode !== 0) {
-        const configErrNotice = statusRes.data?.envAdminConfigError
-          ? 'Fanamarihana: Tsy ara-dalàna ny ADMIN_EMAIL na ADMIN_PASSWORD ao amin’ny lohamilina (ilaina mailaka marina sy teny miafina 8+ tarehin-tsoratra).'
-          : undefined;
-        await terminateSession(
-          sessionRes.statusCode === 403
-            ? sessionRes.messageMg || 'Voasakana na miandry fankatoavana ity kaonty ity.'
-            : sessionRes.statusCode >= 500 ||
-                sessionRes.statusCode === 404 ||
-                sessionRes.errorCode === 'INVALID_API_RESPONSE'
-            ? sessionRes.detail
-              ? `Tsy afaka nanamarina ny kaonty tamin’ny lohamilina (${sessionRes.detail}).`
-              : 'Tsy afaka nanamarina ny kaonty tamin’ny lohamilina. Hamarino ny fiasan’ny lohamilina.'
-            : configErrNotice
-        );
-        setBooting(false);
-        return;
+      const offlineSession = await loadOfflineAuthSession();
+      if (offlineSession && offlineSession.user.status === 'active') {
+        await activateAuthenticatedUser(offlineSession.user);
+      } else {
+        await terminateSession();
       }
-      // True network unreachable (statusCode === 0) falls through to offline verification
-    }
-
-    const offlineSession = await loadOfflineAuthSession();
-    if (offlineSession && offlineSession.user.status === 'active') {
-      await activateAuthenticatedUser(offlineSession.user);
-    } else {
+    } catch {
       await terminateSession();
+    } finally {
+      setBooting(false);
     }
-    setBooting(false);
   }, [activateAuthenticatedUser, terminateSession]);
 
   useEffect(() => {
