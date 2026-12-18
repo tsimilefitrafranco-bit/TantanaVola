@@ -10,6 +10,7 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { ImageLightbox } from './ImageLightbox';
+import { LandingFaqSection } from './LandingFaqSection';
 
 interface LandingPageProps {
   onGoRegister: () => void;
@@ -128,6 +129,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               className="whitespace-nowrap transition-colors hover:text-slate-900"
             >
               Tombontsoa
+            </a>
+            <a
+              href="#fanontaniana"
+              className="whitespace-nowrap transition-colors hover:text-slate-900"
+            >
+              Fanontaniana
             </a>
             <button
               type="button"
@@ -358,15 +365,27 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </section>
 
-        {/* Bottom Action Section */}
-        <section className="border-t border-slate-200 bg-slate-50 py-14 sm:py-16">
+        {/* Persuasive FAQ & Objection-Handling Section */}
+        <LandingFaqSection
+          onGoRegister={onGoRegister}
+          onGoLogin={onGoLogin}
+        />
+
+        {/* Final Purchase Conversion Section */}
+        <section className="border-t border-slate-200 bg-white py-14 sm:py-16 lg:py-20">
           <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8">
-            <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-10 text-center shadow-2xs">
-              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-                Vonona handamina ny volanao ve ianao?
+            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-6 sm:p-10 text-center">
+              <p className="font-mono text-xs font-semibold uppercase tracking-wider text-teal-800">
+                25 000 Ar · Fandoavana indray mandeha
+              </p>
+              <h2
+                className="mt-2 text-xl sm:text-3xl font-bold tracking-tight text-slate-900"
+                style={{ textWrap: 'balance' }}
+              >
+                Vonona handamina ny volanao manomboka anio ve ianao?
               </h2>
-              <p className="mx-auto mt-2.5 max-w-xl text-sm sm:text-base text-slate-600 leading-relaxed">
-                Fandoavana indray mandeha (25 000 Ar) ho an’ny kaonty manokana voamarina sy tahiry voaaro eo amin’ny lohamilina.
+              <p className="mx-auto mt-3 max-w-xl text-sm sm:text-base text-slate-600 leading-relaxed">
+                Mahazo kaonty manokana voamarina sy tahiry voaaro eo amin’ny lohamilina ianao — tsy misy sarany miverina isam-bolana ary tsy misy dokam-barotra.
               </p>
 
               <div className="mt-7 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center sm:gap-4">
@@ -375,7 +394,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   onClick={onGoRegister}
                   className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-teal-700 px-5 py-3 text-sm sm:text-base font-semibold text-white shadow-sm transition-all hover:bg-teal-800 active:scale-[0.99] whitespace-nowrap"
                 >
-                  <span className="mx-auto text-center">Hividy / Hangataka kaonty (25 000 Ar)</span>
+                  <span>Hahazo ny kaontiko (25 000 Ar)</span>
                   <ArrowRight className="h-4 w-4 shrink-0" />
                 </button>
 
@@ -388,14 +407,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </button>
               </div>
 
-              <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-4 text-xs text-slate-500">
+              <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-4 text-xs text-slate-600">
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" />
                   <span>Voaaro sy mitokana ny angona isaky ny mpanjifa</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5">
                   <CheckCircle2 className="h-4 w-4 text-teal-700 shrink-0" />
-                  <span>Azo ampiasaina amin’ny finday sy solosaina</span>
+                  <span>Azo ampiasaina amin’ny finday Android, iPhone ary solosaina</span>
                 </span>
               </div>
             </div>
@@ -404,7 +423,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </main>
 
       {/* Quiet Footer */}
-      <footer className="border-t border-slate-200 bg-white py-8">
+      <footer className="border-t border-slate-200 bg-slate-50 py-8">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-xs text-slate-500 sm:flex-row sm:px-6 lg:px-8">
           <div className="flex items-center gap-2">
             <img
